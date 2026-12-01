@@ -122,7 +122,7 @@ pub enum Setting {
 /// Where a tab is or navigated to. Each field needs more than the event's base
 /// capability: `origin` needs `tabs.origins` (or `tabs.urls`), `url` and `title` need
 /// `tabs.urls`. The browser's redaction clears what the receiver may not see. An
-/// address longer than `MAX_URL` is not passed on (`url` is absent, the origin is
+/// address longer than `MAX_URL` is not passed on (`url` is null, the origin is
 /// kept), and titles are cut to `MAX_PAGE_TITLE` characters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]

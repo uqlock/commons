@@ -12,15 +12,23 @@
 //! carries its limit in its type ([`text`]), names have a fixed form ([`names`]),
 //! integers fit in 53 bits and free-form JSON has no duplicate keys ([`json`]), and
 //! unknown or repeated fields fail. [`codec`] adds the frame rules and pairs messages
-//! with their attachments.
+//! with their attachments. What the browser decides about a request (grants, rates, the
+//! state of tabs) is not here; [`request::PluginRequest::validate`] checks only what a
+//! request means on its own.
 
 pub mod codec;
+pub mod delivery;
 pub mod events;
 pub mod json;
 pub mod limits;
+pub mod messages;
 pub mod names;
+pub mod request;
 pub mod text;
 pub mod url;
+
+#[cfg(test)]
+mod samples;
 
 /// A tab, as the browser's tab list numbers them.
 pub type TabId = u32;
@@ -28,6 +36,11 @@ pub type TabId = u32;
 pub type WorkspaceId = u32;
 /// A tab group, as the browser numbers them.
 pub type GroupId = u32;
+/// A plugin instance, numbered by the browser: unique across all hosts and never reused
+/// while the browser runs (ipc, section 3).
+pub type InstanceId = u32;
+/// A guest's call, unique among the instance's outstanding calls.
+pub type CallId = u32;
 
 /// Where `cargo test` writes the plugin SDK's TypeScript types, relative to `bindings/`
 /// in the crate being tested: `bindings/` of this crate, so that every type the SDK is
@@ -35,3 +48,30 @@ pub type GroupId = u32;
 /// page's types, so the plugin API and the UI can change on their own schedules.
 #[cfg(any(test, feature = "ts"))]
 const SDK_BINDINGS: &str = "../../ipc/bindings/";
+
+/// Defines a field-less enum naming the variants of a message enum, with every value in
+/// `ALL` and each one's wire name, so that tests can iterate over every variant and a
+/// new variant without a test sample fails them.
+macro_rules! kinds {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $wire:literal,)* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $wire)] $variant,)*
+        }
+
+        impl $name {
+            /// Every kind, in declaration order.
+            pub const ALL: &[$name] = &[$($name::$variant,)*];
+
+            /// The name used on the wire.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $($name::$variant => $wire,)*
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use kinds;
