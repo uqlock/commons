@@ -9,3 +9,18 @@ license = "MIT OR Apache-2.0"
 
 [lints]
 workspace = true
+
+[features]
+# TypeScript types for the plugin SDK and the UI page. `plugins` turns it on with its
+# own `ts` feature; the browser itself is built without it.
+ts = ["dep:ts-rs"]
+# Sample values of the protocol's types for the tests of crates that handle them.
+test-support = []
+
+[dependencies]
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+ts-rs.workspace = true

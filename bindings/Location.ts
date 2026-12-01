@@ -3,6 +3,6 @@
 /**
  * Where a tab is or navigated to. Each field needs more than the event's base
  * capability: `origin` needs `tabs.origins` (or `tabs.urls`), `url` and `title` need
- * `tabs.urls`. [`redact`] clears what the receiver may not see.
+ * `tabs.urls`. The browser's redaction clears what the receiver may not see.
  */
 export type Location = { origin: string | null, url: string | null, title: string | null, };
