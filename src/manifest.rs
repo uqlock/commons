@@ -486,8 +486,8 @@ mod raw {
 }
 
 /// Parses and checks a manifest. Fails with the first problem found, in the order the
-/// fields are documented: size, JSON shape (unknown, duplicate, missing, `null` and
-/// mistyped fields), format version, then each field's own rules and the rules between
+/// fields are documented: size, JSON shape (objects written as arrays, unknown,
+/// duplicate, missing, `null` and mistyped fields), format version, then each field's own rules and the rules between
 /// fields.
 pub fn parse(bytes: &[u8], vocabulary: &dyn Vocabulary) -> Result<Manifest, ManifestError> {
     if bytes.len() > MAX_MANIFEST {
@@ -496,6 +496,8 @@ pub fn parse(bytes: &[u8], vocabulary: &dyn Vocabulary) -> Result<Manifest, Mani
             format!("the manifest is larger than {MAX_MANIFEST} bytes"),
         ));
     }
+    let tree: serde_json::Value = serde_json::from_slice(bytes).map_err(json_error)?;
+    check_arrays(&tree, false)?;
     let probe: raw::Probe = serde_json::from_slice(bytes).map_err(json_error)?;
     if probe.manifest_version != MANIFEST_VERSION {
         return Err(ManifestError::new(
@@ -508,6 +510,50 @@ pub fn parse(bytes: &[u8], vocabulary: &dyn Vocabulary) -> Result<Manifest, Mani
     }
     let manifest: raw::Manifest = serde_json::from_slice(bytes).map_err(json_error)?;
     Checker { vocabulary }.manifest(manifest)
+}
+
+/// Fields whose values are JSON arrays; every other value that is an array is refused.
+const LIST_FIELDS: &[&str] = &[
+    "required",
+    "optional",
+    "sites",
+    "events",
+    "commands",
+    "widgets",
+    "data_sources",
+    "menus",
+    "hotkeys",
+    "receives",
+];
+
+/// Refuses arrays anywhere but as the value of one of [`LIST_FIELDS`], and arrays
+/// directly inside arrays. Serde's derived structs also read a sequence of their
+/// fields in declaration order, where unknown and duplicate fields cannot be detected;
+/// without this check every object of the manifest would have a second, positional
+/// encoding that other tools reading manifests would not share. `list` says whether
+/// `value` is the value of a list field. The depth is bounded by `serde_json`'s
+/// recursion limit.
+fn check_arrays(value: &serde_json::Value, list: bool) -> Result<(), ManifestError> {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                check_arrays(value, LIST_FIELDS.contains(&key.as_str()))?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            if !list {
+                return Err(ManifestError::new(
+                    "",
+                    "not a valid manifest: an array where an object or value is expected",
+                ));
+            }
+            for item in items {
+                check_arrays(item, false)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// A JSON or shape error, with untrusted text in serde's message (field names, string

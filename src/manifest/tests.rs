@@ -1797,3 +1797,33 @@ fn every_menu_field_can_be_received_and_the_same_chord_only_once() {
     ]);
     refused_at(check(&lists), "contributes.hotkeys[1].suggested");
 }
+
+#[test]
+fn objects_written_as_arrays_are_refused() {
+    // serde's derived structs also read a sequence of their fields in order, which
+    // would be a second encoding of every object.
+    let mut objects = 0;
+    for (pointer, value) in walk(&full()) {
+        let Value::Object(map) = &value else {
+            continue;
+        };
+        let values: Vec<Value> = map.values().cloned().collect();
+        let changed = if pointer.is_empty() {
+            json!(values)
+        } else {
+            with(&full(), &pointer, json!(values))
+        };
+        refused_at(check(&changed), "");
+        objects += 1;
+    }
+    assert!(objects >= 15, "{objects} objects");
+    for (pointer, value) in [
+        ("/publisher", json!(["Me"])),
+        ("/logic", json!(["m.wasm"])),
+        ("/storage", json!(["sealed"])),
+        ("/contributes", json!({ "commands": [["go", "Go"]] })),
+        ("/capabilities", json!([["notify"]])),
+    ] {
+        refused_at(check(&with(&minimal(), pointer, value)), "");
+    }
+}
