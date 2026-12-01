@@ -159,22 +159,33 @@ impl std::error::Error for ManifestError {}
 pub struct Manifest {
     /// Lowercase reverse-DNS id; the plugin's identity together with its publisher key.
     pub id: String,
+    /// Plain text, 1 to [`MAX_NAME`] characters.
     pub name: String,
+    /// Ordered as semver orders versions; updates must be strictly higher.
     pub version: Version,
     /// Plugin API version, within [`API_VERSIONS`].
     pub api: u32,
+    /// Plain text, 1 to [`MAX_DESCRIPTION`] characters.
     pub description: String,
+    /// Who publishes the plugin, self-declared.
     pub publisher: Publisher,
+    /// An `https` URL, shown and never fetched.
     pub homepage: Option<String>,
+    /// The PNG icon in the package.
     pub icon: PackagePath,
     /// Without logic the plugin is declarative only and never loads in a plugin host.
     pub logic: Option<Logic>,
+    /// Capabilities accepted at install, or the install is cancelled.
     pub required: Vec<Capability>,
+    /// Capabilities the plugin asks for later, during a gesture.
     pub optional: Vec<Capability>,
     /// The sites `automation` may run on; present exactly when `automation` is listed.
     pub automation_sites: Option<Sites>,
+    /// Where the plugin's store is kept.
     pub storage: Storage,
+    /// The event kinds the plugin subscribes to.
     pub events: Vec<EventSubscription>,
+    /// What the plugin adds to the browser.
     pub contributes: Contributions,
     /// Where updates are announced, for plugins not installed from a marketplace.
     pub release_url: Option<String>,
@@ -183,14 +194,18 @@ pub struct Manifest {
 /// Who publishes the plugin, as the publisher states it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publisher {
+    /// Plain text, 1 to [`MAX_PUBLISHER_NAME`] characters.
     pub name: String,
+    /// An `https` URL, shown and never fetched.
     pub url: Option<String>,
 }
 
 /// The plugin's WebAssembly module and its memory limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Logic {
+    /// The `.wasm` module in the package.
     pub module: PackagePath,
+    /// Memory limit in MiB, within [`MEMORY_MIB`].
     pub memory_mib: u32,
 }
 
@@ -244,13 +259,16 @@ pub enum StorageMode {
 /// The plugin's store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Storage {
+    /// Where the store is kept.
     pub mode: StorageMode,
+    /// Quota in MiB, within [`QUOTA_MIB`].
     pub quota_mib: u32,
 }
 
 /// An event kind the plugin subscribes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventSubscription {
+    /// An event kind of the browser's catalog.
     pub kind: String,
     /// Whether the event loads the plugin's logic when it is not loaded.
     pub wake: bool,
@@ -259,35 +277,50 @@ pub struct EventSubscription {
 /// What the plugin adds to the browser.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contributions {
+    /// Commands that menus, hotkeys and controls run.
     pub commands: Vec<CommandContribution>,
+    /// Widgets, each described in a JSON file.
     pub widgets: Vec<FileContribution>,
+    /// Declarative data sources, each described in a JSON file.
     pub data_sources: Vec<FileContribution>,
+    /// Context menu entries.
     pub menus: Vec<MenuContribution>,
+    /// Suggested hotkeys.
     pub hotkeys: Vec<HotkeyContribution>,
+    /// The settings schema, if the plugin has settings.
     pub settings: Option<SettingsContribution>,
 }
 
 /// A command menus, hotkeys and controls can run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandContribution {
+    /// `[a-z0-9_-]`, 1 to [`MAX_CONTRIBUTION_ID`] bytes, unique among the commands.
     pub id: String,
+    /// Plain text, 1 to [`MAX_TITLE`] characters.
     pub title: String,
 }
 
 /// A contribution described in a file of its own (a widget or a data source).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileContribution {
+    /// `[a-z0-9_-]`, 1 to [`MAX_CONTRIBUTION_ID`] bytes, unique in its list.
     pub id: String,
+    /// The JSON file that describes it.
     pub file: PackagePath,
 }
 
 /// A context menu entry that runs one of the plugin's commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuContribution {
+    /// A menu context plugins may add entries to.
     pub context: String,
+    /// The id of one of the plugin's commands.
     pub command: String,
+    /// Plain text, 1 to [`MAX_TITLE`] characters.
     pub title: String,
+    /// A PNG in the package.
     pub icon: Option<PackagePath>,
+    /// The predicate deciding when the entry is shown.
     pub when: String,
     /// Fields of [`MENU_FIELDS`] the command receives when the entry is chosen.
     pub receives: Vec<String>,
@@ -297,14 +330,18 @@ pub struct MenuContribution {
 /// confirms it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyContribution {
+    /// The id of one of the plugin's commands.
     pub command: String,
+    /// The chord, written as the browser writes it (`Ctrl+Alt+W`).
     pub suggested: String,
 }
 
 /// The plugin's settings schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsContribution {
+    /// The JSON schema file in the package.
     pub schema: PackagePath,
+    /// Schema version, from 1; raised when the schema changes.
     pub version: u32,
 }
 

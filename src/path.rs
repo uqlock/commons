@@ -20,8 +20,11 @@ const RESERVED: &[&str] = &["plugin.json", "key-rotation.json"];
 /// The kind of file a manifest expects at a path, named by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
+    /// A JSON document (`.json`).
     Json,
+    /// A PNG image (`.png`).
     Png,
+    /// A WebAssembly module (`.wasm`).
     Wasm,
 }
 
