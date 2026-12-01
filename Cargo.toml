@@ -8,3 +8,11 @@ license = "MIT OR Apache-2.0"
 
 [lints]
 workspace = true
+
+[dependencies]
+serde.workspace = true
+# The manifest is JSON, parsed into types that refuse unknown and duplicate fields.
+serde_json.workspace = true
+# Plain-text fields must already be in Normalization Form C: text that is not is
+# refused rather than normalized, so what the user sees is what the package says.
+unicode-normalization.workspace = true

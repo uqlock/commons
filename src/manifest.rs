@@ -1,0 +1,1116 @@
+//! The plugin manifest (`plugin.json`): what a plugin is, what it may do and what it
+//! adds to the browser.
+//!
+//! The manifest is the first thing the browser reads from a package that may come from
+//! anyone, and the install card is drawn from it, so it is parsed as hostile input:
+//! bounded in size, refused whole at the first problem (which the error names), with
+//! unknown, duplicate and `null` fields refused rather than ignored, and text that could
+//! mislead the reader refused rather than cleaned.
+//!
+//! Some checks need the browser's catalogs, which live in crates this one cannot depend
+//! on: the capability catalog, the event kinds, the menu contexts, the grammar of menus'
+//! `when` predicates and the hotkey rules. The caller passes them as a [`Vocabulary`],
+//! so a manifest is checked with the same code that checks contributions at run time,
+//! and a manifest that this browser cannot fully check is refused.
+
+use crate::host::{check_host, check_https_url};
+use crate::names::PRODUCT_ID_LABEL;
+use crate::path::{FileKind, PackagePath};
+use crate::text::{check_plain, escape, quote};
+use crate::version::Version;
+use std::collections::HashSet;
+use std::fmt;
+use std::ops::RangeInclusive;
+
+/// Largest manifest, in bytes.
+pub const MAX_MANIFEST: usize = 64 * 1024;
+/// The one manifest format this crate reads.
+pub const MANIFEST_VERSION: u32 = 1;
+/// Plugin API versions (`api`) the browser supports.
+pub const API_VERSIONS: RangeInclusive<u32> = 1..=1;
+/// Shortest and longest plugin id, in bytes.
+pub const ID_LEN: RangeInclusive<usize> = 3..=64;
+/// Longest plugin name, in characters.
+pub const MAX_NAME: usize = 48;
+/// Longest description, in characters.
+pub const MAX_DESCRIPTION: usize = 280;
+/// Longest publisher name, in characters.
+pub const MAX_PUBLISHER_NAME: usize = 64;
+/// Memory limit of a plugin's logic, in MiB.
+pub const MEMORY_MIB: RangeInclusive<u32> = 1..=64;
+/// Memory limit of a plugin's logic when the manifest names none, in MiB.
+pub const DEFAULT_MEMORY_MIB: u32 = 16;
+/// Most capabilities, required and optional together.
+pub const MAX_CAPABILITIES: usize = 64;
+/// Longest capability name other than `net:<host>`, in bytes.
+pub const MAX_CAPABILITY_NAME: usize = 64;
+/// Most sites in a scope.
+pub const MAX_SITES: usize = 64;
+/// Store quota a manifest may declare, in MiB.
+pub const QUOTA_MIB: RangeInclusive<u32> = 1..=16;
+/// Store quota when the manifest names none, in MiB.
+pub const DEFAULT_QUOTA_MIB: u32 = 1;
+/// Most event subscriptions.
+pub const MAX_EVENTS: usize = 128;
+/// Longest id of a command, widget or data source, in bytes.
+pub const MAX_CONTRIBUTION_ID: usize = 32;
+/// Longest command or menu entry title, in characters.
+pub const MAX_TITLE: usize = 64;
+/// Most commands.
+pub const MAX_COMMANDS: usize = 64;
+/// Most widgets.
+pub const MAX_WIDGETS: usize = 32;
+/// Most data sources (the per-plugin budget of declarative data sources).
+pub const MAX_DATA_SOURCES: usize = 8;
+/// Most context menu entries.
+pub const MAX_MENUS: usize = 64;
+/// Most hotkey suggestions.
+pub const MAX_HOTKEYS: usize = 64;
+/// Longest `when` predicate, in bytes (the predicate grammar's own limit).
+pub const MAX_PREDICATE: usize = 512;
+/// Longest hotkey text, in bytes.
+pub const MAX_CHORD: usize = 64;
+
+/// Context fields a menu entry may receive when the user chooses it. They are page
+/// data, delivered only for that one choice.
+pub const MENU_FIELDS: &[&str] = &[
+    // The right-clicked link's address.
+    "link.url",
+    // The selected text.
+    "selection.text",
+    // The page's address.
+    "page.url",
+    // The tab's identifier.
+    "tab.id",
+    // The right-clicked image's address.
+    "image.url",
+];
+
+/// The capability whose sites `scopes` lists.
+const AUTOMATION: &str = "automation";
+/// Prefix of capabilities that allow HTTPS to one host.
+const NET_PREFIX: &str = "net:";
+/// The capability for hosts the user enters in the plugin's settings. It is in the
+/// catalog like any other name, not a host.
+const NET_USER: &str = "net:user";
+/// Ids starting with this are the browser's own contributions (`browser.*` shield
+/// sections, and any id that could be read as one).
+const FIRST_PARTY_ID_PREFIX: &str = "browser";
+
+/// The browser's catalogs and run-time validators, which a manifest is checked
+/// against. The browser implements it with the code that checks contributions at run
+/// time; tools that check packages use the same implementation.
+pub trait Vocabulary {
+    /// Whether `name` is a capability of the catalog. `net:<host>` names never reach
+    /// this; `net:user` does.
+    fn is_capability(&self, name: &str) -> bool;
+    /// Whether `capability` (one [`Vocabulary::is_capability`] accepts) gives the plugin
+    /// browsing data in any form, which rules out the plain `local` store.
+    fn reveals_browsing_data(&self, capability: &str) -> bool;
+    /// Whether `kind` is an event kind of the catalog.
+    fn is_event_kind(&self, kind: &str) -> bool;
+    /// Whether plugins may add entries to the context menus of `context`.
+    fn is_menu_context(&self, context: &str) -> bool;
+    /// Checks a menu entry's `when` predicate; the error says why it is refused.
+    fn check_when(&self, predicate: &str) -> Result<(), String>;
+    /// Checks a suggested hotkey: well formed, in the browser's own spelling, and a
+    /// chord plugins may bind; the error says why it is refused.
+    fn check_hotkey(&self, chord: &str) -> Result<(), String>;
+}
+
+/// Why a manifest is refused: the first field that failed and what is wrong with it.
+/// Untrusted text in the message is escaped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestError {
+    field: String,
+    problem: String,
+}
+
+impl ManifestError {
+    fn new(field: impl Into<String>, problem: impl Into<String>) -> Self {
+        ManifestError {
+            field: field.into(),
+            problem: problem.into(),
+        }
+    }
+
+    /// The path of the field that failed (`contributes.menus[2].when`), or an empty
+    /// string when the manifest as a whole failed.
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.field.is_empty() {
+            write!(f, "{}", self.problem)
+        } else {
+            write!(f, "{}: {}", self.field, self.problem)
+        }
+    }
+}
+
+impl std::error::Error for ManifestError {}
+
+/// A manifest that passed every check. Only [`parse`] creates one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Manifest {
+    /// Lowercase reverse-DNS id; the plugin's identity together with its publisher key.
+    pub id: String,
+    pub name: String,
+    pub version: Version,
+    /// Plugin API version, within [`API_VERSIONS`].
+    pub api: u32,
+    pub description: String,
+    pub publisher: Publisher,
+    pub homepage: Option<String>,
+    pub icon: PackagePath,
+    /// Without logic the plugin is declarative only and never loads in a plugin host.
+    pub logic: Option<Logic>,
+    pub required: Vec<Capability>,
+    pub optional: Vec<Capability>,
+    /// The sites `automation` may run on; present exactly when `automation` is listed.
+    pub automation_sites: Option<Sites>,
+    pub storage: Storage,
+    pub events: Vec<EventSubscription>,
+    pub contributes: Contributions,
+    /// Where updates are announced, for plugins not installed from a marketplace.
+    pub release_url: Option<String>,
+}
+
+/// Who publishes the plugin, as the publisher states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publisher {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+/// The plugin's WebAssembly module and its memory limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logic {
+    pub module: PackagePath,
+    pub memory_mib: u32,
+}
+
+/// A capability the manifest lists.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Capability {
+    /// `net:<host>`: HTTPS to that host (stored without a `:443` port).
+    Net(String),
+    /// Any other capability of the catalog, by name.
+    Named(String),
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Capability::Net(host) => write!(f, "{NET_PREFIX}{host}"),
+            Capability::Named(name) => f.write_str(name),
+        }
+    }
+}
+
+/// The sites of a site scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sites {
+    /// `["*"]`: every site.
+    All,
+    /// Listed sites, at least one.
+    Listed(Vec<Site>),
+}
+
+/// One site of a scope.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Site {
+    /// Exactly this host.
+    Host(String),
+    /// `*.<host>`: every host under this one, not the host itself.
+    Under(String),
+}
+
+/// Where the plugin's store is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageMode {
+    /// In memory, gone when the browser exits.
+    Session,
+    /// In the profile, unencrypted; only for plugins that receive no browsing data.
+    Local,
+    /// In the profile, sealed under a vault keyring.
+    Sealed,
+}
+
+/// The plugin's store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Storage {
+    pub mode: StorageMode,
+    pub quota_mib: u32,
+}
+
+/// An event kind the plugin subscribes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventSubscription {
+    pub kind: String,
+    /// Whether the event loads the plugin's logic when it is not loaded.
+    pub wake: bool,
+}
+
+/// What the plugin adds to the browser.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contributions {
+    pub commands: Vec<CommandContribution>,
+    pub widgets: Vec<FileContribution>,
+    pub data_sources: Vec<FileContribution>,
+    pub menus: Vec<MenuContribution>,
+    pub hotkeys: Vec<HotkeyContribution>,
+    pub settings: Option<SettingsContribution>,
+}
+
+/// A command menus, hotkeys and controls can run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandContribution {
+    pub id: String,
+    pub title: String,
+}
+
+/// A contribution described in a file of its own (a widget or a data source).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileContribution {
+    pub id: String,
+    pub file: PackagePath,
+}
+
+/// A context menu entry that runs one of the plugin's commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuContribution {
+    pub context: String,
+    pub command: String,
+    pub title: String,
+    pub icon: Option<PackagePath>,
+    pub when: String,
+    /// Fields of [`MENU_FIELDS`] the command receives when the entry is chosen.
+    pub receives: Vec<String>,
+}
+
+/// A hotkey the plugin suggests for one of its commands; inactive until the user
+/// confirms it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotkeyContribution {
+    pub command: String,
+    pub suggested: String,
+}
+
+/// The plugin's settings schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsContribution {
+    pub schema: PackagePath,
+    pub version: u32,
+}
+
+/// The JSON as written, before any check other than its shape. Every struct refuses
+/// unknown fields; derived struct deserialization refuses duplicate fields; optional
+/// fields refuse an explicit `null`.
+mod raw {
+    use serde::{Deserialize, Deserializer};
+
+    /// Deserializes a present field into `Some`, refusing `null`. Absent fields take
+    /// `None` through `#[serde(default)]`.
+    fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<Option<T>, D::Error> {
+        T::deserialize(d).map(Some)
+    }
+
+    /// Only the format version, read first so that a manifest of another format is
+    /// refused for its version rather than for fields this crate does not know.
+    #[derive(Deserialize)]
+    pub struct Probe {
+        pub manifest_version: u32,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Manifest {
+        #[expect(dead_code, reason = "checked through `Probe` before this is parsed")]
+        pub manifest_version: u32,
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        pub api: u32,
+        pub description: String,
+        pub publisher: Publisher,
+        #[serde(default, deserialize_with = "present")]
+        pub homepage: Option<String>,
+        pub icon: String,
+        #[serde(default, deserialize_with = "present")]
+        pub logic: Option<Logic>,
+        #[serde(default)]
+        pub capabilities: Capabilities,
+        #[serde(default)]
+        pub scopes: Scopes,
+        #[serde(default, deserialize_with = "present")]
+        pub storage: Option<Storage>,
+        #[serde(default)]
+        pub events: Vec<Event>,
+        #[serde(default)]
+        pub contributes: Contributes,
+        #[serde(default, deserialize_with = "present")]
+        pub update: Option<Update>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Publisher {
+        pub name: String,
+        #[serde(default, deserialize_with = "present")]
+        pub url: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Logic {
+        pub module: String,
+        #[serde(default, deserialize_with = "present")]
+        pub memory_mib: Option<u32>,
+    }
+
+    #[derive(Deserialize, Default)]
+    #[serde(deny_unknown_fields)]
+    pub struct Capabilities {
+        #[serde(default)]
+        pub required: Vec<String>,
+        #[serde(default)]
+        pub optional: Vec<String>,
+    }
+
+    #[derive(Deserialize, Default)]
+    #[serde(deny_unknown_fields)]
+    pub struct Scopes {
+        #[serde(default, deserialize_with = "present")]
+        pub automation: Option<SiteScope>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SiteScope {
+        pub sites: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Storage {
+        pub mode: StorageMode,
+        #[serde(default, deserialize_with = "present")]
+        pub quota_mib: Option<u32>,
+    }
+
+    #[derive(Deserialize, Clone, Copy)]
+    #[serde(rename_all = "lowercase")]
+    pub enum StorageMode {
+        Session,
+        Local,
+        Sealed,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Event {
+        pub kind: String,
+        pub wake: bool,
+    }
+
+    #[derive(Deserialize, Default)]
+    #[serde(deny_unknown_fields)]
+    pub struct Contributes {
+        #[serde(default)]
+        pub commands: Vec<Command>,
+        #[serde(default)]
+        pub widgets: Vec<FileRef>,
+        #[serde(default)]
+        pub data_sources: Vec<FileRef>,
+        #[serde(default)]
+        pub menus: Vec<Menu>,
+        #[serde(default)]
+        pub hotkeys: Vec<Hotkey>,
+        #[serde(default, deserialize_with = "present")]
+        pub settings: Option<Settings>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Command {
+        pub id: String,
+        pub title: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct FileRef {
+        pub id: String,
+        pub file: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Menu {
+        pub context: String,
+        pub command: String,
+        pub title: String,
+        #[serde(default, deserialize_with = "present")]
+        pub icon: Option<String>,
+        pub when: String,
+        #[serde(default)]
+        pub receives: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Hotkey {
+        pub command: String,
+        pub suggested: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Settings {
+        pub schema: String,
+        pub version: u32,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Update {
+        pub release_url: String,
+    }
+}
+
+/// Parses and checks a manifest. Fails with the first problem found, in the order the
+/// fields are documented: size, JSON shape (unknown, duplicate, missing, `null` and
+/// mistyped fields), format version, then each field's own rules and the rules between
+/// fields.
+pub fn parse(bytes: &[u8], vocabulary: &dyn Vocabulary) -> Result<Manifest, ManifestError> {
+    if bytes.len() > MAX_MANIFEST {
+        return Err(ManifestError::new(
+            "",
+            format!("the manifest is larger than {MAX_MANIFEST} bytes"),
+        ));
+    }
+    let probe: raw::Probe = serde_json::from_slice(bytes).map_err(json_error)?;
+    if probe.manifest_version != MANIFEST_VERSION {
+        return Err(ManifestError::new(
+            "manifest_version",
+            format!(
+                "is {}; this browser reads manifest version {MANIFEST_VERSION}",
+                probe.manifest_version
+            ),
+        ));
+    }
+    let manifest: raw::Manifest = serde_json::from_slice(bytes).map_err(json_error)?;
+    Checker { vocabulary }.manifest(manifest)
+}
+
+/// A JSON or shape error, with untrusted text in serde's message (field names, string
+/// values) escaped.
+fn json_error(error: serde_json::Error) -> ManifestError {
+    ManifestError::new(
+        "",
+        format!("not a valid manifest: {}", escape(&error.to_string(), 300)),
+    )
+}
+
+/// An id of a command, widget or data source: 1 to [`MAX_CONTRIBUTION_ID`] bytes of
+/// `[a-z0-9_-]`.
+fn check_contribution_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > MAX_CONTRIBUTION_ID {
+        return Err(format!("is not 1 to {MAX_CONTRIBUTION_ID} bytes long"));
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    {
+        return Err("has characters other than a-z, 0-9, _ and -".to_string());
+    }
+    Ok(())
+}
+
+/// The plugin id: lowercase reverse-DNS, at least two labels of `[a-z0-9-]`, none
+/// starting or ending with `-`, and not reserved for the browser.
+fn check_id(id: &str) -> Result<(), String> {
+    if !ID_LEN.contains(&id.len()) {
+        return Err(format!(
+            "is not {} to {} bytes long",
+            ID_LEN.start(),
+            ID_LEN.end()
+        ));
+    }
+    let labels: Vec<&str> = id.split('.').collect();
+    if labels.len() < 2 {
+        return Err("is not a reverse-DNS name of at least two labels".to_string());
+    }
+    for label in &labels {
+        if label.is_empty() {
+            return Err("has an empty label".to_string());
+        }
+        if !label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err("has characters other than lowercase a-z, 0-9, - and .".to_string());
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err("has a label that starts or ends with -".to_string());
+        }
+    }
+    if id.starts_with(FIRST_PARTY_ID_PREFIX)
+        || labels.iter().any(|l| l.starts_with(PRODUCT_ID_LABEL))
+    {
+        return Err("is reserved for the browser's own plugins".to_string());
+    }
+    Ok(())
+}
+
+/// Text that is checked by a catalog: printable ASCII only, at most `max` bytes. The
+/// catalogs' own grammars are ASCII; anything else is refused before they see it.
+fn check_ascii(text: &str, max: usize) -> Result<(), String> {
+    if text.len() > max {
+        return Err(format!("is longer than {max} bytes"));
+    }
+    if !text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        return Err("has characters other than printable ASCII".to_string());
+    }
+    Ok(())
+}
+
+struct Checker<'a> {
+    vocabulary: &'a dyn Vocabulary,
+}
+
+/// `result` with its error, if any, attributed to `field`.
+fn at<T>(field: &str, result: Result<T, String>) -> Result<T, ManifestError> {
+    result.map_err(|problem| ManifestError::new(field, problem))
+}
+
+/// Refuses a list longer than `max`.
+fn at_most<T>(field: &str, list: &[T], max: usize) -> Result<(), ManifestError> {
+    if list.len() > max {
+        return Err(ManifestError::new(
+            field,
+            format!("has more than {max} entries"),
+        ));
+    }
+    Ok(())
+}
+
+impl Checker<'_> {
+    fn manifest(&self, raw: raw::Manifest) -> Result<Manifest, ManifestError> {
+        at("id", check_id(&raw.id))?;
+        at("name", check_plain(&raw.name, 1, MAX_NAME))?;
+        let version = at("version", Version::parse(&raw.version))?;
+        if !API_VERSIONS.contains(&raw.api) {
+            return Err(ManifestError::new(
+                "api",
+                format!(
+                    "is {}; this browser supports {} to {}",
+                    raw.api,
+                    API_VERSIONS.start(),
+                    API_VERSIONS.end()
+                ),
+            ));
+        }
+        at(
+            "description",
+            check_plain(&raw.description, 1, MAX_DESCRIPTION),
+        )?;
+        at(
+            "publisher.name",
+            check_plain(&raw.publisher.name, 1, MAX_PUBLISHER_NAME),
+        )?;
+        if let Some(url) = &raw.publisher.url {
+            at("publisher.url", check_https_url(url, true))?;
+        }
+        if let Some(url) = &raw.homepage {
+            at("homepage", check_https_url(url, true))?;
+        }
+        let icon = at("icon", PackagePath::parse(&raw.icon, FileKind::Png))?;
+        let logic = match raw.logic {
+            None => None,
+            Some(logic) => {
+                let module = at(
+                    "logic.module",
+                    PackagePath::parse(&logic.module, FileKind::Wasm),
+                )?;
+                let memory_mib = logic.memory_mib.unwrap_or(DEFAULT_MEMORY_MIB);
+                if !MEMORY_MIB.contains(&memory_mib) {
+                    return Err(ManifestError::new(
+                        "logic.memory_mib",
+                        format!("is not {} to {}", MEMORY_MIB.start(), MEMORY_MIB.end()),
+                    ));
+                }
+                Some(Logic { module, memory_mib })
+            }
+        };
+        let (required, optional) = self.capabilities(&raw.capabilities)?;
+        let listed = |name: &str| {
+            required
+                .iter()
+                .chain(&optional)
+                .any(|c| matches!(c, Capability::Named(n) if n == name))
+        };
+        let automation_sites = match &raw.scopes.automation {
+            Some(scope) => {
+                if !listed(AUTOMATION) {
+                    return Err(ManifestError::new(
+                        "scopes.automation",
+                        "is set, but automation is not among the capabilities",
+                    ));
+                }
+                Some(sites("scopes.automation.sites", &scope.sites)?)
+            }
+            None if listed(AUTOMATION) => {
+                return Err(ManifestError::new(
+                    "scopes.automation",
+                    "is missing: the automation capability needs the sites it may run on",
+                ));
+            }
+            None => None,
+        };
+        let events = self.events(&raw.events, logic.is_some())?;
+        let contributes = self.contributions(&raw.contributes)?;
+        let storage = self.storage(raw.storage.as_ref(), &required, &optional, &contributes)?;
+        let release_url = match raw.update {
+            Some(update) => {
+                at(
+                    "update.release_url",
+                    check_https_url(&update.release_url, false),
+                )?;
+                Some(update.release_url)
+            }
+            None => None,
+        };
+        Ok(Manifest {
+            id: raw.id,
+            name: raw.name,
+            version,
+            api: raw.api,
+            description: raw.description,
+            publisher: Publisher {
+                name: raw.publisher.name,
+                url: raw.publisher.url,
+            },
+            homepage: raw.homepage,
+            icon,
+            logic,
+            required,
+            optional,
+            automation_sites,
+            storage,
+            events,
+            contributes,
+            release_url,
+        })
+    }
+
+    fn capabilities(
+        &self,
+        raw: &raw::Capabilities,
+    ) -> Result<(Vec<Capability>, Vec<Capability>), ManifestError> {
+        if raw.required.len() + raw.optional.len() > MAX_CAPABILITIES {
+            return Err(ManifestError::new(
+                "capabilities",
+                format!("lists more than {MAX_CAPABILITIES} capabilities"),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut lists = [Vec::new(), Vec::new()];
+        for (list, (which, names)) in lists
+            .iter_mut()
+            .zip([("required", &raw.required), ("optional", &raw.optional)])
+        {
+            for (i, name) in names.iter().enumerate() {
+                let field = format!("capabilities.{which}[{i}]");
+                let capability = self.capability(&field, name)?;
+                if !seen.insert(capability.clone()) {
+                    return Err(ManifestError::new(
+                        field,
+                        format!("lists {capability} a second time"),
+                    ));
+                }
+                list.push(capability);
+            }
+        }
+        let [required, optional] = lists;
+        Ok((required, optional))
+    }
+
+    fn capability(&self, field: &str, name: &str) -> Result<Capability, ManifestError> {
+        if let Some(rest) = name.strip_prefix(NET_PREFIX)
+            && name != NET_USER
+        {
+            let host = match rest.split_once(':') {
+                None => rest,
+                Some((host, "443")) => host,
+                Some(_) => return Err(ManifestError::new(field, "has a port other than 443")),
+            };
+            at(field, check_host(host))?;
+            return Ok(Capability::Net(host.to_string()));
+        }
+        let known = name.len() <= MAX_CAPABILITY_NAME
+            && name.bytes().all(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'.' | b'_' | b':' | b'-')
+            })
+            && self.vocabulary.is_capability(name);
+        if !known {
+            return Err(ManifestError::new(
+                field,
+                format!("{} is not a capability this browser knows", quote(name)),
+            ));
+        }
+        Ok(Capability::Named(name.to_string()))
+    }
+
+    fn events(
+        &self,
+        raw: &[raw::Event],
+        has_logic: bool,
+    ) -> Result<Vec<EventSubscription>, ManifestError> {
+        if !raw.is_empty() && !has_logic {
+            return Err(ManifestError::new(
+                "events",
+                "needs logic: events are delivered to the plugin's module",
+            ));
+        }
+        at_most("events", raw, MAX_EVENTS)?;
+        let mut seen = HashSet::new();
+        let mut events = Vec::new();
+        for (i, event) in raw.iter().enumerate() {
+            let field = format!("events[{i}].kind");
+            let known = check_ascii(&event.kind, MAX_CAPABILITY_NAME).is_ok()
+                && self.vocabulary.is_event_kind(&event.kind);
+            if !known {
+                return Err(ManifestError::new(
+                    field,
+                    format!(
+                        "{} is not an event kind this browser knows",
+                        quote(&event.kind)
+                    ),
+                ));
+            }
+            if !seen.insert(event.kind.as_str()) {
+                return Err(ManifestError::new(
+                    field,
+                    "subscribes to that kind a second time",
+                ));
+            }
+            events.push(EventSubscription {
+                kind: event.kind.clone(),
+                wake: event.wake,
+            });
+        }
+        Ok(events)
+    }
+
+    fn contributions(&self, raw: &raw::Contributes) -> Result<Contributions, ManifestError> {
+        // A JSON file has one type, so each is named once across all contributions.
+        let mut json_files = HashSet::new();
+        let mut claim_json = |field: &str, path: &PackagePath| {
+            if json_files.insert(path.clone()) {
+                Ok(())
+            } else {
+                Err(ManifestError::new(
+                    field,
+                    "names a file another contribution already names",
+                ))
+            }
+        };
+
+        at_most("contributes.commands", &raw.commands, MAX_COMMANDS)?;
+        let mut commands = Vec::new();
+        let mut command_ids = HashSet::new();
+        for (i, command) in raw.commands.iter().enumerate() {
+            let field = format!("contributes.commands[{i}]");
+            at(&format!("{field}.id"), check_contribution_id(&command.id))?;
+            if !command_ids.insert(command.id.as_str()) {
+                return Err(ManifestError::new(
+                    format!("{field}.id"),
+                    "is used by another command",
+                ));
+            }
+            at(
+                &format!("{field}.title"),
+                check_plain(&command.title, 1, MAX_TITLE),
+            )?;
+            commands.push(CommandContribution {
+                id: command.id.clone(),
+                title: command.title.clone(),
+            });
+        }
+
+        let mut file_contributions = |list: &str,
+                                      raw: &[raw::FileRef],
+                                      max: usize|
+         -> Result<Vec<FileContribution>, ManifestError> {
+            at_most(&format!("contributes.{list}"), raw, max)?;
+            let mut ids = HashSet::new();
+            let mut out = Vec::new();
+            for (i, entry) in raw.iter().enumerate() {
+                let field = format!("contributes.{list}[{i}]");
+                at(&format!("{field}.id"), check_contribution_id(&entry.id))?;
+                if !ids.insert(entry.id.as_str()) {
+                    return Err(ManifestError::new(
+                        format!("{field}.id"),
+                        "is used by another entry of the list",
+                    ));
+                }
+                let file = at(
+                    &format!("{field}.file"),
+                    PackagePath::parse(&entry.file, FileKind::Json),
+                )?;
+                claim_json(&format!("{field}.file"), &file)?;
+                out.push(FileContribution {
+                    id: entry.id.clone(),
+                    file,
+                });
+            }
+            Ok(out)
+        };
+        let widgets = file_contributions("widgets", &raw.widgets, MAX_WIDGETS)?;
+        let data_sources = file_contributions("data_sources", &raw.data_sources, MAX_DATA_SOURCES)?;
+
+        at_most("contributes.menus", &raw.menus, MAX_MENUS)?;
+        let mut menus = Vec::new();
+        let mut entries = HashSet::new();
+        for (i, menu) in raw.menus.iter().enumerate() {
+            let field = format!("contributes.menus[{i}]");
+            let context_known = check_ascii(&menu.context, MAX_CAPABILITY_NAME).is_ok()
+                && self.vocabulary.is_menu_context(&menu.context);
+            if !context_known {
+                return Err(ManifestError::new(
+                    format!("{field}.context"),
+                    format!(
+                        "{} is not a menu context plugins can add to",
+                        quote(&menu.context)
+                    ),
+                ));
+            }
+            if !command_ids.contains(menu.command.as_str()) {
+                return Err(ManifestError::new(
+                    format!("{field}.command"),
+                    format!(
+                        "{} is not one of the plugin's commands",
+                        quote(&menu.command)
+                    ),
+                ));
+            }
+            if !entries.insert((menu.context.as_str(), menu.command.as_str())) {
+                return Err(ManifestError::new(
+                    field,
+                    "adds the same command to the same context a second time",
+                ));
+            }
+            at(
+                &format!("{field}.title"),
+                check_plain(&menu.title, 1, MAX_TITLE),
+            )?;
+            let icon = match &menu.icon {
+                Some(icon) => Some(at(
+                    &format!("{field}.icon"),
+                    PackagePath::parse(icon, FileKind::Png),
+                )?),
+                None => None,
+            };
+            at(
+                &format!("{field}.when"),
+                check_ascii(&menu.when, MAX_PREDICATE),
+            )?;
+            at(
+                &format!("{field}.when"),
+                self.vocabulary
+                    .check_when(&menu.when)
+                    .map_err(|e| escape(&e, 200)),
+            )?;
+            let mut received = HashSet::new();
+            for (j, name) in menu.receives.iter().enumerate() {
+                let field = format!("{field}.receives[{j}]");
+                if !MENU_FIELDS.contains(&name.as_str()) {
+                    return Err(ManifestError::new(
+                        field,
+                        format!("{} is not a field menu entries can receive", quote(name)),
+                    ));
+                }
+                if !received.insert(name.as_str()) {
+                    return Err(ManifestError::new(field, "lists that field a second time"));
+                }
+            }
+            menus.push(MenuContribution {
+                context: menu.context.clone(),
+                command: menu.command.clone(),
+                title: menu.title.clone(),
+                icon,
+                when: menu.when.clone(),
+                receives: menu.receives.clone(),
+            });
+        }
+
+        at_most("contributes.hotkeys", &raw.hotkeys, MAX_HOTKEYS)?;
+        let mut hotkeys = Vec::new();
+        let mut bound = HashSet::new();
+        let mut chords = HashSet::new();
+        for (i, hotkey) in raw.hotkeys.iter().enumerate() {
+            let field = format!("contributes.hotkeys[{i}]");
+            if !command_ids.contains(hotkey.command.as_str()) {
+                return Err(ManifestError::new(
+                    format!("{field}.command"),
+                    format!(
+                        "{} is not one of the plugin's commands",
+                        quote(&hotkey.command)
+                    ),
+                ));
+            }
+            if !bound.insert(hotkey.command.as_str()) {
+                return Err(ManifestError::new(
+                    format!("{field}.command"),
+                    "already has a suggested hotkey",
+                ));
+            }
+            at(
+                &format!("{field}.suggested"),
+                check_ascii(&hotkey.suggested, MAX_CHORD),
+            )?;
+            at(
+                &format!("{field}.suggested"),
+                self.vocabulary
+                    .check_hotkey(&hotkey.suggested)
+                    .map_err(|e| escape(&e, 200)),
+            )?;
+            if !chords.insert(hotkey.suggested.as_str()) {
+                return Err(ManifestError::new(
+                    format!("{field}.suggested"),
+                    "is suggested for another command too",
+                ));
+            }
+            hotkeys.push(HotkeyContribution {
+                command: hotkey.command.clone(),
+                suggested: hotkey.suggested.clone(),
+            });
+        }
+
+        let settings = match &raw.settings {
+            Some(settings) => {
+                let schema = at(
+                    "contributes.settings.schema",
+                    PackagePath::parse(&settings.schema, FileKind::Json),
+                )?;
+                claim_json("contributes.settings.schema", &schema)?;
+                if settings.version == 0 {
+                    return Err(ManifestError::new(
+                        "contributes.settings.version",
+                        "is 0; schema versions start at 1",
+                    ));
+                }
+                Some(SettingsContribution {
+                    schema,
+                    version: settings.version,
+                })
+            }
+            None => None,
+        };
+
+        Ok(Contributions {
+            commands,
+            widgets,
+            data_sources,
+            menus,
+            hotkeys,
+            settings,
+        })
+    }
+
+    fn storage(
+        &self,
+        raw: Option<&raw::Storage>,
+        required: &[Capability],
+        optional: &[Capability],
+        contributes: &Contributions,
+    ) -> Result<Storage, ManifestError> {
+        let Some(raw) = raw else {
+            return Ok(Storage {
+                mode: StorageMode::Session,
+                quota_mib: DEFAULT_QUOTA_MIB,
+            });
+        };
+        let mode = match raw.mode {
+            raw::StorageMode::Session => StorageMode::Session,
+            raw::StorageMode::Local => StorageMode::Local,
+            raw::StorageMode::Sealed => StorageMode::Sealed,
+        };
+        if mode == StorageMode::Local {
+            let revealing = required.iter().chain(optional).find(|c| match c {
+                Capability::Named(name) => self.vocabulary.reveals_browsing_data(name),
+                Capability::Net(_) => false,
+            });
+            if let Some(capability) = revealing {
+                return Err(ManifestError::new(
+                    "storage.mode",
+                    format!(
+                        "is local, which plugins with {capability} cannot use: it gives \
+                         browsing data, which is kept only in memory or sealed"
+                    ),
+                ));
+            }
+            if contributes.menus.iter().any(|m| !m.receives.is_empty()) {
+                return Err(ManifestError::new(
+                    "storage.mode",
+                    "is local, which plugins with menu entries that receive page data \
+                     cannot use",
+                ));
+            }
+        }
+        let quota_mib = raw.quota_mib.unwrap_or(DEFAULT_QUOTA_MIB);
+        if !QUOTA_MIB.contains(&quota_mib) {
+            return Err(ManifestError::new(
+                "storage.quota_mib",
+                format!("is not {} to {}", QUOTA_MIB.start(), QUOTA_MIB.end()),
+            ));
+        }
+        Ok(Storage { mode, quota_mib })
+    }
+}
+
+/// A site scope: `["*"]` alone, or 1 to [`MAX_SITES`] distinct hosts and `*.` suffixes.
+fn sites(field: &str, raw: &[String]) -> Result<Sites, ManifestError> {
+    if raw.is_empty() {
+        return Err(ManifestError::new(field, "is empty"));
+    }
+    at_most(field, raw, MAX_SITES)?;
+    if raw.iter().any(|s| s == "*") {
+        if raw.len() != 1 {
+            return Err(ManifestError::new(
+                field,
+                "lists \"*\" (all sites) together with other sites",
+            ));
+        }
+        return Ok(Sites::All);
+    }
+    let mut seen = HashSet::new();
+    let mut sites = Vec::new();
+    for (i, site) in raw.iter().enumerate() {
+        let field = format!("{field}[{i}]");
+        let parsed = match site.strip_prefix("*.") {
+            Some(host) => Site::Under(host.to_string()),
+            None => Site::Host(site.clone()),
+        };
+        let (Site::Host(host) | Site::Under(host)) = &parsed;
+        at(&field, check_host(host))?;
+        if !seen.insert(parsed.clone()) {
+            return Err(ManifestError::new(field, "lists that site a second time"));
+        }
+        sites.push(parsed);
+    }
+    Ok(Sites::Listed(sites))
+}
+
+#[cfg(test)]
+mod tests;
