@@ -18,9 +18,11 @@ ts = ["dep:ts-rs"]
 test-support = []
 
 [dependencies]
+# SHA-256 of attachments. Already in the workspace for TLS and certificate fingerprints.
+ring.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json.workspace = true
 ts-rs.workspace = true
