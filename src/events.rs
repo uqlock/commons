@@ -9,6 +9,11 @@
 //! catalog lists only kinds the browser emits; kinds planned for later milestones are
 //! listed in `docs/plugins/events-and-contributions.md`.
 
+use crate::json::{i53, u53};
+use crate::limits::{
+    MAX_FILE_NAME, MAX_ICON_NAME, MAX_KEY, MAX_NAME, MAX_PAGE_TITLE, MAX_PLUGIN_ID, MAX_URL,
+};
+use crate::text::Text;
 use crate::{GroupId, TabId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
@@ -116,22 +121,27 @@ pub enum Setting {
 
 /// Where a tab is or navigated to. Each field needs more than the event's base
 /// capability: `origin` needs `tabs.origins` (or `tabs.urls`), `url` and `title` need
-/// `tabs.urls`. The browser's redaction clears what the receiver may not see.
+/// `tabs.urls`. The browser's redaction clears what the receiver may not see. An
+/// address longer than `MAX_URL` is not passed on (`url` is absent, the origin is
+/// kept), and titles are cut to `MAX_PAGE_TITLE` characters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(deny_unknown_fields)]
 pub struct Location {
-    pub origin: Option<String>,
-    pub url: Option<String>,
-    pub title: Option<String>,
+    pub origin: Option<Text<MAX_URL>>,
+    pub url: Option<Text<MAX_URL>>,
+    pub title: Option<Text<MAX_PAGE_TITLE>>,
 }
 
 impl Location {
     /// The full location of `url` with `title` (empty: none); the origin is derived.
+    /// An address over `MAX_URL` characters is left out rather than cut, since a cut
+    /// address is a different one; a long title is cut.
     pub fn of(url: &str, title: &str) -> Self {
         Self {
-            origin: origin_of(url),
-            url: Some(url.to_string()),
-            title: (!title.is_empty()).then(|| title.to_string()),
+            origin: origin_of(url).and_then(|o| Text::new(o).ok()),
+            url: Text::new(url).ok(),
+            title: (!title.is_empty()).then(|| Text::truncated(title)),
         }
     }
 
@@ -174,7 +184,7 @@ pub fn origin_of(url: &str) -> Option<String> {
 /// `kind`, as the plugin SDK receives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
-#[serde(tag = "kind")]
+#[serde(tag = "kind", deny_unknown_fields)]
 pub enum Event {
     #[serde(rename = "tab.created")]
     TabCreated {
@@ -236,7 +246,7 @@ pub enum Event {
     #[serde(rename = "workspace.renamed")]
     WorkspaceRenamed {
         workspace: WorkspaceId,
-        name: String,
+        name: Text<MAX_NAME>,
     },
     /// Placed just before `before` (`None`: at the end).
     #[serde(rename = "workspace.moved")]
@@ -250,8 +260,8 @@ pub enum Event {
     #[serde(rename = "workspace.styled")]
     WorkspaceStyled {
         workspace: WorkspaceId,
-        icon: String,
-        color: String,
+        icon: Text<MAX_ICON_NAME>,
+        color: Text<MAX_ICON_NAME>,
     },
     #[serde(rename = "group.created")]
     GroupCreated {
@@ -259,9 +269,15 @@ pub enum Event {
         workspace: WorkspaceId,
     },
     #[serde(rename = "group.renamed")]
-    GroupRenamed { group: GroupId, name: String },
+    GroupRenamed {
+        group: GroupId,
+        name: Text<MAX_NAME>,
+    },
     #[serde(rename = "group.recoloured")]
-    GroupRecoloured { group: GroupId, color: String },
+    GroupRecoloured {
+        group: GroupId,
+        color: Text<MAX_ICON_NAME>,
+    },
     #[serde(rename = "group.collapsed")]
     GroupCollapsed { group: GroupId, collapsed: bool },
     /// The group is gone; its tabs stay.
@@ -287,14 +303,19 @@ pub enum Event {
     SplitResized { percent: u32 },
     /// `name` is the file name only, never a path.
     #[serde(rename = "download.started")]
-    DownloadStarted { download: u32, name: String },
+    DownloadStarted {
+        download: u32,
+        name: Text<MAX_FILE_NAME>,
+    },
     /// `total` is negative when the server sent no size.
     #[serde(rename = "download.progressed")]
     DownloadProgressed {
         download: u32,
         #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+        #[serde(with = "i53")]
         received: i64,
         #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+        #[serde(with = "i53")]
         total: i64,
     },
     #[serde(rename = "download.completed")]
@@ -323,12 +344,16 @@ pub enum Event {
     GestureSidebarEmptyDoubleClick {},
     /// A hotkey bound to `owner`'s command was pressed; only `owner` receives it.
     #[serde(rename = "contribution.hotkey_pressed")]
-    HotkeyPressed { owner: String, command: String },
+    HotkeyPressed {
+        owner: Text<MAX_PLUGIN_ID>,
+        command: Text<MAX_KEY>,
+    },
     /// The receiver's queue overflowed and `count` events were lost; it should
     /// resynchronise through list requests.
     #[serde(rename = "plugin.events_dropped")]
     EventsDropped {
         #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+        #[serde(with = "u53")]
         count: u64,
     },
     #[serde(rename = "browser.started")]
@@ -454,7 +479,7 @@ pub mod samples {
             Event::WorkspaceSwitched { workspace: 1 },
             Event::WorkspaceRenamed {
                 workspace: 1,
-                name: "Work".into(),
+                name: Text::truncated("Work"),
             },
             Event::WorkspaceMoved {
                 workspace: 1,
@@ -463,8 +488,8 @@ pub mod samples {
             Event::WorkspaceDeleted { workspace: 1 },
             Event::WorkspaceStyled {
                 workspace: 1,
-                icon: "home".into(),
-                color: "blue".into(),
+                icon: Text::truncated("home"),
+                color: Text::truncated("blue"),
             },
             Event::GroupCreated {
                 group: 2,
@@ -472,11 +497,11 @@ pub mod samples {
             },
             Event::GroupRenamed {
                 group: 2,
-                name: "News".into(),
+                name: Text::truncated("News"),
             },
             Event::GroupRecoloured {
                 group: 2,
-                color: "red".into(),
+                color: Text::truncated("red"),
             },
             Event::GroupCollapsed {
                 group: 2,
@@ -494,7 +519,7 @@ pub mod samples {
             Event::SplitResized { percent: 40 },
             Event::DownloadStarted {
                 download: 1,
-                name: "report.txt".into(),
+                name: Text::truncated("report.txt"),
             },
             Event::DownloadProgressed {
                 download: 1,
@@ -515,8 +540,8 @@ pub mod samples {
             Event::GestureSidebarEmptyMiddleClick {},
             Event::GestureSidebarEmptyDoubleClick {},
             Event::HotkeyPressed {
-                owner: "org.example.a".into(),
-                command: "reset".into(),
+                owner: Text::truncated("org.example.a"),
+                command: Text::truncated("reset"),
             },
             Event::EventsDropped { count: 3 },
             Event::BrowserStarted {},
@@ -564,5 +589,82 @@ mod tests {
         assert_eq!(origin_of("https://"), None);
         assert_eq!(origin_of("://host"), None);
         assert_eq!(origin_of("ja vascript://x"), None);
+    }
+
+    #[test]
+    fn unknown_fields_are_refused_in_every_event_and_in_locations() {
+        for event in sample_events() {
+            let mut json = serde_json::to_value(&event).unwrap();
+            json["extra"] = 1.into();
+            assert!(serde_json::from_value::<Event>(json).is_err(), "{event:?}");
+        }
+        let json = serde_json::json!({
+            "kind": "navigation.committed", "tab": 1,
+            "location": { "origin": null, "url": null, "title": null, "extra": 1 }
+        });
+        assert!(serde_json::from_value::<Event>(json).is_err());
+    }
+
+    #[test]
+    fn duplicate_fields_and_wrong_tag_casing_are_refused() {
+        assert!(serde_json::from_str::<Event>(r#"{"kind":"tab.closed","tab":1,"tab":2}"#).is_err());
+        assert!(
+            serde_json::from_str::<Event>(r#"{"kind":"tab.closed","kind":"tab.closed","tab":1}"#)
+                .is_err()
+        );
+        assert!(serde_json::from_str::<Event>(r#"{"kind":"Tab.Closed","tab":1}"#).is_err());
+        assert!(serde_json::from_str::<Event>(r#"{"kind":"TAB.CLOSED","tab":1}"#).is_err());
+        assert!(serde_json::from_str::<Event>(r#"{"kind":"tab.closed","tab":1}"#).is_ok());
+    }
+
+    #[test]
+    fn integers_past_two_to_the_53_are_refused_both_ways() {
+        let max = crate::json::MAX_SAFE_INTEGER;
+        let at = format!(r#"{{"kind":"plugin.events_dropped","count":{max}}}"#);
+        assert!(serde_json::from_str::<Event>(&at).is_ok());
+        let past = format!(r#"{{"kind":"plugin.events_dropped","count":{}}}"#, max + 1);
+        assert!(serde_json::from_str::<Event>(&past).is_err());
+        let negative = format!(
+            r#"{{"kind":"download.progressed","download":1,"received":0,"total":-{}}}"#,
+            max + 1
+        );
+        assert!(serde_json::from_str::<Event>(&negative).is_err());
+        assert!(serde_json::to_string(&Event::EventsDropped { count: max + 1 }).is_err());
+    }
+
+    #[test]
+    fn strings_are_refused_past_their_limits() {
+        let name = |n: usize| {
+            format!(
+                r#"{{"kind":"workspace.renamed","workspace":1,"name":"{}"}}"#,
+                "n".repeat(n)
+            )
+        };
+        assert!(serde_json::from_str::<Event>(&name(MAX_NAME)).is_ok());
+        assert!(serde_json::from_str::<Event>(&name(MAX_NAME + 1)).is_err());
+        let file = |n: usize| {
+            format!(
+                r#"{{"kind":"download.started","download":1,"name":"{}"}}"#,
+                "f".repeat(n)
+            )
+        };
+        assert!(serde_json::from_str::<Event>(&file(MAX_FILE_NAME)).is_ok());
+        assert!(serde_json::from_str::<Event>(&file(MAX_FILE_NAME + 1)).is_err());
+    }
+
+    #[test]
+    fn long_addresses_are_left_out_and_long_titles_cut() {
+        let base = "https://example.org/";
+        let at = format!("{base}{}", "a".repeat(MAX_URL - base.len()));
+        let location = Location::of(&at, "t");
+        assert_eq!(location.url.as_deref(), Some(at.as_str()));
+        let past = format!("{at}a");
+        let location = Location::of(&past, &"t".repeat(MAX_PAGE_TITLE + 5));
+        assert_eq!(location.url, None);
+        assert_eq!(location.origin.as_deref(), Some("https://example.org"));
+        assert_eq!(
+            location.title.map(|t| t.chars().count()),
+            Some(MAX_PAGE_TITLE)
+        );
     }
 }

@@ -3,6 +3,8 @@
 /**
  * Where a tab is or navigated to. Each field needs more than the event's base
  * capability: `origin` needs `tabs.origins` (or `tabs.urls`), `url` and `title` need
- * `tabs.urls`. The browser's redaction clears what the receiver may not see.
+ * `tabs.urls`. The browser's redaction clears what the receiver may not see. An
+ * address longer than `MAX_URL` is not passed on (`url` is absent, the origin is
+ * kept), and titles are cut to `MAX_PAGE_TITLE` characters.
  */
 export type Location = { origin: string | null, url: string | null, title: string | null, };
