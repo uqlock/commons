@@ -1,0 +1,30 @@
+# Fuzz targets for the package crate's parsers, run with `cargo +nightly fuzz run
+# <target>` from this directory. Development only: never part of the browser.
+#
+# A workspace of its own: the browser's workspace lists `crates/package` as a member,
+# and Cargo treats everything under a member's directory as part of that workspace
+# whatever its `exclude` says, so an `exclude` there cannot keep this crate out.
+[workspace]
+
+[package]
+name = "package-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# The rust-fuzz project's binding to LLVM's libFuzzer (MIT OR Apache-2.0, and NCSA
+# for the bundled libFuzzer runtime), which `cargo fuzz` builds targets against.
+libfuzzer-sys = "=0.4.13"
+package = { path = ".." }
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
