@@ -12,6 +12,7 @@
 pub mod builtin;
 pub mod catalog;
 pub mod colour;
+pub mod layout;
 pub mod resolve;
 pub mod rules;
 pub mod theme;
@@ -23,6 +24,18 @@ pub use resolve::Look;
 pub use rules::Refusal;
 pub use theme::Theme;
 pub use tokens::Tokens;
+
+/// Where `cargo test` writes the JavaScript SDK's TypeScript types (layouts), relative
+/// to `bindings/` in the crate being tested: `bindings/` of `ipc`, where every type the
+/// SDK is generated from ends up.
+#[cfg(any(test, feature = "ts"))]
+const SDK_BINDINGS: &str = "../../ipc/bindings/";
+
+/// Where `cargo test` writes the UI page's TypeScript types (arrangements), relative to
+/// `bindings/` in the crate being tested (this one, or `app`, whose UI types contain
+/// them).
+#[cfg(any(test, feature = "ts"))]
+const UI_BINDINGS: &str = "../../app/ui/src/bindings/";
 
 /// Longest quotation of untrusted text in an error message, in characters.
 const MAX_QUOTE: usize = 64;

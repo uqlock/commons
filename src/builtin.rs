@@ -8,6 +8,7 @@
 
 use crate::catalog::{Colour, Curve, Density, Font, Variant};
 use crate::colour::Rgba;
+use crate::layout::{Layout, LayoutError};
 use crate::resolve::Look;
 use crate::rules::Refusal;
 use crate::theme::Theme;
@@ -125,7 +126,16 @@ pub fn default_theme() -> Theme {
         name: DEFAULT_NAME.to_string(),
         dark: Some(crate::tokens::Tokens::new()),
         light: Some(crate::tokens::Tokens::new()),
+        layout: None,
     }
+}
+
+/// The browser's own layout: the window as it was arranged before layouts existed. The
+/// Default theme and every theme without a layout of its own use it, and so does the
+/// browser in safe mode. It is read through the same checks as any layout; a test
+/// proves it passes them, so an error here is a bug in this crate.
+pub fn default_layout() -> Result<Layout, LayoutError> {
+    Layout::parse(include_str!("../layouts/default.json"))
 }
 
 /// Every built-in theme, the default first. A built-in file that fails the checks is a

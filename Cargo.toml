@@ -9,9 +9,19 @@ license = "MIT OR Apache-2.0"
 [lints]
 workspace = true
 
+[features]
+# TypeScript types of layouts for the JavaScript SDK and of arrangements for the UI
+# page. `app` turns it on for its tests, whose UI types contain an arrangement; the
+# browser itself is built without it.
+ts = ["dep:ts-rs"]
+
 [dependencies]
 serde.workspace = true
 # `theme.json` is JSON, parsed into types that refuse unknown and duplicate fields.
 serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
 # A theme's name must already be in Normalization Form C (as plugin packages' text).
 unicode-normalization.workspace = true
+
+[dev-dependencies]
+ts-rs.workspace = true

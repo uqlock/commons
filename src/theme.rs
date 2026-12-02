@@ -1,16 +1,18 @@
-//! The `theme.json` file: an id, a name and one or both variants.
+//! The `theme.json` file: an id, a name, one or both variants and optionally a layout.
 //!
 //! ```json
 //! { "schema": 1, "id": "org.example.dusk", "name": "Dusk",
 //!   "dark": { "ground": "#16161d", "accent": "#7f8cff" } }
 //! ```
 //!
-//! A variant the file leaves out is the built-in one. A file is accepted only whole:
-//! its syntax, every value, and the rules on each variant it gives, resolved over the
-//! built-in theme.
+//! A variant the file leaves out is the built-in one, and so is the layout. A file is
+//! accepted only whole: its syntax, every value, the rules on each variant it gives,
+//! resolved over the built-in theme, and the layout's rules in every combination of
+//! the settings it reads (`layout`).
 
 use crate::builtin::default_look;
 use crate::catalog::Variant;
+use crate::layout::{Layout, LayoutNode, refuse_arrays};
 use crate::quote;
 use crate::resolve::Look;
 use crate::rules::{Refusal, check};
@@ -45,6 +47,10 @@ pub struct Theme {
     pub dark: Option<Tokens>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<Tokens>,
+    /// How the theme arranges the window; without one, the browser's own layout
+    /// (`builtin::default_layout`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
 }
 
 #[derive(Deserialize)]
@@ -61,12 +67,16 @@ struct File {
     dark: Option<Tokens>,
     #[serde(default, deserialize_with = "present")]
     light: Option<Tokens>,
+    #[serde(default, deserialize_with = "present")]
+    layout: Option<LayoutNode>,
 }
 
-/// A variant that is written must be an object: `null` is refused rather than read as
+/// A field that is written must have a value: `null` is refused rather than read as
 /// absent, so a file means one thing.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Tokens>, D::Error> {
-    Tokens::deserialize(deserializer).map(Some)
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 impl Theme {
@@ -122,6 +132,9 @@ impl Theme {
             Some(_) => return Err(refuse("schema must be a number".to_string())),
             None => return Err(refuse("schema is missing".to_string())),
         };
+        if let Some(layout) = loose.get("layout") {
+            refuse_arrays(layout).map_err(|e| refuse(e.to_string()))?;
+        }
         let file: File = serde_json::from_str(text).map_err(|e| refuse(e.to_string()))?;
         check_id(&file.id).map_err(|e| refuse(format!("id {} {e}", quote(&file.id))))?;
         check_name(&file.name).map_err(|e| refuse(format!("name {} {e}", quote(&file.name))))?;
@@ -130,12 +143,17 @@ impl Theme {
                 "gives neither a dark nor a light variant".to_string(),
             ));
         }
+        let layout = match file.layout {
+            Some(root) => Some(Layout::check(root).map_err(|e| refuse(e.to_string()))?),
+            None => None,
+        };
         let theme = Theme {
             schema,
             id: file.id,
             name: file.name,
             dark: file.dark,
             light: file.light,
+            layout,
         };
         for variant in Variant::ALL {
             check(&theme.look(variant))?;
@@ -285,6 +303,50 @@ mod tests {
             "{json}"
         );
         assert_eq!(Theme::parse(&json).unwrap(), theme);
+    }
+
+    /// A theme file around `layout`, written as text so repeated fields survive.
+    fn with_layout(layout: &str) -> String {
+        format!(
+            r##"{{"schema": 1, "id": "org.example.dusk", "name": "Dusk", "dark": {{}}, "layout": {layout}}}"##
+        )
+    }
+
+    #[test]
+    fn a_theme_may_carry_a_layout_checked_like_any_other() {
+        let browser = include_str!("../layouts/default.json");
+        let theme = Theme::parse(&with_layout(browser)).unwrap();
+        assert_eq!(
+            theme.layout.as_ref().map(Layout::root),
+            Some(crate::builtin::default_layout().unwrap().root())
+        );
+        // Written back with its layout.
+        assert_eq!(Theme::parse(&theme.to_json().unwrap()).unwrap(), theme);
+        // A theme without one leaves the window to the browser's layout.
+        assert_eq!(Theme::parse(MINIMAL).unwrap().layout, None);
+        // A layout breaking a rule refuses the theme whole, saying why and in which
+        // combination of the settings it reads (the first one checked).
+        let no_address = browser.replace(r#"{ "kind": "omnibox" }"#, r#"{ "kind": "spacer" }"#);
+        assert_ne!(no_address, browser);
+        assert_eq!(
+            error(&with_layout(&no_address)),
+            "layout with address_bar \"sidebar\", sidebar_side \"left\", compact false, \
+             dock_side \"right\": has no omnibox: the address field with its lock must always \
+             be shown"
+        );
+        // `null`, an array and a repeated field.
+        assert!(error(&with_layout("null")).contains("invalid type: null"));
+        assert_eq!(
+            error(&with_layout(r#"["window", []]"#)),
+            "layout: has an array where an object or a value belongs; only children is a list"
+        );
+        let repeated = browser.replacen(r#""height": 40,"#, r#""height": 40, "height": 64,"#, 1);
+        assert_ne!(repeated, browser);
+        assert!(error(&with_layout(&repeated)).contains("duplicate field `height`"));
+        let twice = format!(
+            r##"{{"schema": 1, "id": "org.example.dusk", "name": "Dusk", "dark": {{}}, "layout": {browser}, "layout": {browser}}}"##
+        );
+        assert!(error(&twice).contains("duplicate field `layout`"));
     }
 
     #[test]
