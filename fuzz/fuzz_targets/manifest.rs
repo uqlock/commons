@@ -45,6 +45,10 @@ impl Vocabulary for Catalog {
             Err(format!("{chord} cannot be suggested"))
         }
     }
+
+    fn is_piece(&self, name: &str) -> bool {
+        matches!(name, "tab_list" | "omnibox")
+    }
 }
 
 fuzz_target!(|data: &[u8]| {

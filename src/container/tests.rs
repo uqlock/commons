@@ -515,6 +515,9 @@ impl Vocabulary for Catalog {
     fn check_hotkey(&self, _: &str) -> Result<(), String> {
         Err("no hotkeys".to_string())
     }
+    fn is_piece(&self, _: &str) -> bool {
+        false
+    }
 }
 
 fn manifest_json(logic: Option<&str>) -> Vec<u8> {

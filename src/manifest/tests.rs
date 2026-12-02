@@ -48,6 +48,9 @@ const CONTEXTS: &[&str] = &["page", "link", "image", "selection", "tab", "sideba
 
 const FACTS: &[&str] = &["always", "true", "false", "link", "selection", "tab.pinned"];
 
+/// The pieces of ADR 0032 a plugin may replace, ordinary and trust.
+const PIECES: &[&str] = &["tab_list", "footer", "workspaces", "omnibox", "prompts"];
+
 impl Vocabulary for Fixture {
     fn is_capability(&self, name: &str) -> bool {
         // `test.*` stands for catalog entries of any length.
@@ -85,6 +88,11 @@ impl Vocabulary for Fixture {
         } else {
             Err(format!("{chord} is not a shortcut plugins may suggest"))
         }
+    }
+
+    fn is_piece(&self, name: &str) -> bool {
+        // `test.*` stands for catalog entries of any length.
+        PIECES.contains(&name) || name.starts_with("test.")
     }
 }
 
@@ -140,6 +148,7 @@ fn full() -> Value {
       "scopes": { "automation": { "sites": ["shop.example", "*.shop.example"] } },
       "storage": { "mode": "sealed", "quota_mib": 4 },
       "events": [{ "kind": "tab.created", "wake": true }],
+      "replaces": ["tab_list", "omnibox"],
       "contributes": {
         "commands": [{ "id": "run", "title": "Run agent" }],
         "widgets": [{ "id": "status", "file": "widgets/status.json" }],
@@ -310,6 +319,7 @@ fn every_field_present_parses() {
     assert_eq!(manifest.storage.mode, StorageMode::Sealed);
     assert_eq!(manifest.storage.quota_mib, 4);
     assert_eq!(manifest.contributes.menus[0].receives, ["link.url"]);
+    assert_eq!(manifest.replaces, ["tab_list", "omnibox"]);
     assert_eq!(
         manifest.contributes.menus[0]
             .icon
@@ -328,6 +338,7 @@ fn optional_fields_take_their_documented_defaults() {
     assert_eq!(manifest.storage.mode, StorageMode::Session);
     assert_eq!(manifest.storage.quota_mib, DEFAULT_QUOTA_MIB);
     assert!(manifest.events.is_empty());
+    assert!(manifest.replaces.is_empty());
     assert_eq!(manifest.contributes, Contributions::default());
     assert_eq!(manifest.homepage, None);
     assert_eq!(manifest.release_url, None);
@@ -1276,6 +1287,107 @@ fn quota_at_and_past_its_bounds() {
             "storage.quota_mib",
         );
     }
+}
+
+// ------------------------------------------------------------------ replaced pieces
+
+#[test]
+fn replacing_pieces_needs_logic() {
+    let manifest = with(&minimal(), "/replaces", json!(["tab_list"]));
+    let error = refused_at(check(&manifest), "replaces");
+    assert!(error.to_string().contains("needs logic"), "{error}");
+    let with_logic = with(&manifest, "/logic", json!({ "module": "m.wasm" }));
+    assert_eq!(check(&with_logic).unwrap().replaces, ["tab_list"]);
+    // An empty list replaces nothing and needs nothing.
+    assert!(
+        check(&with(&minimal(), "/replaces", json!([])))
+            .unwrap()
+            .replaces
+            .is_empty()
+    );
+}
+
+#[test]
+fn every_piece_of_the_catalog_may_be_replaced_in_the_order_listed() {
+    let manifest = with(&full(), "/replaces", json!(PIECES));
+    assert_eq!(check(&manifest).unwrap().replaces, PIECES);
+    let reversed: Vec<&str> = PIECES.iter().rev().copied().collect();
+    let manifest = with(&full(), "/replaces", json!(reversed));
+    assert_eq!(check(&manifest).unwrap().replaces, reversed);
+}
+
+#[test]
+fn unknown_and_oddly_written_pieces_are_refused() {
+    for name in [
+        "Tab_list",
+        "TAB_LIST",
+        "tab-list",
+        "tablist",
+        "tab_list ",
+        " tab_list",
+        "tab_list\u{0}",
+        "",
+        "lock",
+        "omnibox.suggestions",
+        "*",
+        "tab_list,omnibox",
+    ] {
+        let error = refused_at(
+            check(&with(&full(), "/replaces/1", json!(name))),
+            "replaces[1]",
+        );
+        assert!(
+            error.to_string().contains("is not a piece"),
+            "{name:?}: {error}"
+        );
+        assert_printable(&error);
+    }
+    let long = format!("test.{}", "p".repeat(MAX_CAPABILITY_NAME - 5));
+    assert!(check(&with(&full(), "/replaces/1", json!(long))).is_ok());
+    let past = format!("{long}p");
+    refused_at(
+        check(&with(&full(), "/replaces/1", json!(past))),
+        "replaces[1]",
+    );
+}
+
+#[test]
+fn a_piece_is_listed_once() {
+    let manifest = with(
+        &full(),
+        "/replaces",
+        json!(["omnibox", "tab_list", "omnibox"]),
+    );
+    let error = refused_at(check(&manifest), "replaces[2]");
+    assert!(error.to_string().contains("a second time"), "{error}");
+}
+
+#[test]
+fn replaces_must_be_a_list_of_names() {
+    for bad in [
+        json!("tab_list"),
+        json!({ "tab_list": true }),
+        json!([["tab_list"]]),
+        json!([{ "piece": "tab_list" }]),
+        json!([1]),
+        json!([null]),
+        json!(true),
+    ] {
+        let manifest = with(&full(), "/replaces", bad.clone());
+        let error = check(&manifest).expect_err("accepted");
+        assert_printable(&error);
+    }
+}
+
+#[test]
+fn replaced_piece_count_at_and_past_the_limit() {
+    let pieces: Vec<String> = (0..=MAX_REPLACES).map(|i| format!("test.p{i}")).collect();
+    let at = with(&full(), "/replaces", json!(pieces[..MAX_REPLACES]));
+    assert_eq!(check(&at).unwrap().replaces.len(), MAX_REPLACES);
+    refused_at(
+        check(&with(&full(), "/replaces", json!(pieces))),
+        "replaces",
+    );
 }
 
 // ------------------------------------------------------------------ events

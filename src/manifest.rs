@@ -52,6 +52,9 @@ pub const QUOTA_MIB: RangeInclusive<u32> = 1..=16;
 pub const DEFAULT_QUOTA_MIB: u32 = 1;
 /// Most event subscriptions.
 pub const MAX_EVENTS: usize = 128;
+/// Most pieces of the interface a plugin replaces; more than the browser's catalog
+/// has, so the catalog decides.
+pub const MAX_REPLACES: usize = 32;
 /// Longest id of a command, widget or data source, in bytes.
 pub const MAX_CONTRIBUTION_ID: usize = 32;
 /// Longest command or menu entry title, in characters.
@@ -116,6 +119,8 @@ pub trait Vocabulary {
     /// Checks a suggested hotkey: well formed, in the browser's own spelling, and a
     /// chord plugins may bind; the error says why it is refused.
     fn check_hotkey(&self, chord: &str) -> Result<(), String>;
+    /// Whether `name` is a piece of the interface plugins may replace (ADR 0032).
+    fn is_piece(&self, name: &str) -> bool;
 }
 
 /// Why a manifest is refused: the first field that failed and what is wrong with it.
@@ -185,6 +190,9 @@ pub struct Manifest {
     pub storage: Storage,
     /// The event kinds the plugin subscribes to.
     pub events: Vec<EventSubscription>,
+    /// The pieces of the interface the plugin draws instead of the browser, each once,
+    /// as the manifest lists them. Only those the user accepts are replaced.
+    pub replaces: Vec<String>,
     /// What the plugin adds to the browser.
     pub contributes: Contributions,
     /// Where updates are announced, for plugins not installed from a marketplace.
@@ -414,6 +422,8 @@ mod raw {
         #[serde(default)]
         pub events: Vec<Event>,
         #[serde(default)]
+        pub replaces: Vec<String>,
+        #[serde(default)]
         pub contributes: Contributes,
         #[serde(default, deserialize_with = "present")]
         pub update: Option<Update>,
@@ -600,6 +610,7 @@ const LIST_FIELDS: &[&str] = &[
     "optional",
     "sites",
     "events",
+    "replaces",
     "commands",
     "widgets",
     "data_sources",
@@ -804,6 +815,7 @@ impl Checker<'_> {
             None => None,
         };
         let events = self.events(&raw.events, logic.is_some())?;
+        let replaces = self.replaces(&raw.replaces, logic.is_some())?;
         let contributes = self.contributions(&raw.contributes)?;
         let storage = self.storage(raw.storage.as_ref(), &required, &optional, &contributes)?;
         let release_url = match raw.update {
@@ -834,6 +846,7 @@ impl Checker<'_> {
             automation_sites,
             storage,
             events,
+            replaces,
             contributes,
             release_url,
         })
@@ -938,6 +951,42 @@ impl Checker<'_> {
             });
         }
         Ok(events)
+    }
+
+    /// The pieces of the interface the plugin replaces: each a piece of the browser's
+    /// catalog, listed once. Replacing a piece needs logic: a piece shows the browser's
+    /// data and the user's actions on it reach the plugin's module.
+    fn replaces(&self, raw: &[String], has_logic: bool) -> Result<Vec<String>, ManifestError> {
+        if !raw.is_empty() && !has_logic {
+            return Err(ManifestError::new(
+                "replaces",
+                "needs logic: a replaced piece shows the browser's data and its actions reach the plugin's module",
+            ));
+        }
+        at_most("replaces", raw, MAX_REPLACES)?;
+        let mut pieces: Vec<String> = Vec::new();
+        for (i, name) in raw.iter().enumerate() {
+            let field = format!("replaces[{i}]");
+            let known =
+                check_ascii(name, MAX_CAPABILITY_NAME).is_ok() && self.vocabulary.is_piece(name);
+            if !known {
+                return Err(ManifestError::new(
+                    field,
+                    format!(
+                        "{} is not a piece of the interface this browser lets plugins replace",
+                        quote(name)
+                    ),
+                ));
+            }
+            if pieces.contains(name) {
+                return Err(ManifestError::new(
+                    field,
+                    format!("lists {} a second time", quote(name)),
+                ));
+            }
+            pieces.push(name.clone());
+        }
+        Ok(pieces)
     }
 
     fn contributions(&self, raw: &raw::Contributes) -> Result<Contributions, ManifestError> {
