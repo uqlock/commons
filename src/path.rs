@@ -26,7 +26,7 @@ pub enum FileKind {
     Png,
     /// A WebAssembly module (`.wasm`).
     Wasm,
-    /// A JavaScript module (`.js`), the logic the JavaScript SDK bundles (ADR 0030).
+    /// A JavaScript module built by the JavaScript SDK (`.js`, ADR 0030).
     Js,
 }
 
@@ -178,10 +178,11 @@ mod tests {
 
     #[test]
     fn every_kind_needs_its_own_extension() {
-        for kind in [FileKind::Json, FileKind::Png, FileKind::Wasm] {
+        let kinds = [FileKind::Json, FileKind::Png, FileKind::Wasm, FileKind::Js];
+        for kind in kinds {
             let path = format!("file.{}", kind.extension());
             assert!(PackagePath::parse(&path, kind).is_ok());
-            for other in [FileKind::Json, FileKind::Png, FileKind::Wasm] {
+            for other in kinds {
                 if other != kind {
                     assert!(PackagePath::parse(&path, other).is_err());
                 }

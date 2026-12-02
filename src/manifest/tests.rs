@@ -871,6 +871,7 @@ fn only_shown_urls_may_have_a_fragment() {
 const PATH_FIELDS: &[(&str, &str)] = &[
     ("/icon", "png"),
     ("/logic/module", "wasm"),
+    ("/logic/module", "js"),
     ("/contributes/widgets/0/file", "json"),
     ("/contributes/data_sources/0/file", "json"),
     ("/contributes/menus/0/icon", "png"),
@@ -2021,4 +2022,42 @@ fn objects_written_as_arrays_are_refused() {
     ] {
         refused_at(check(&with(&minimal(), pointer, value)), "");
     }
+}
+
+#[test]
+fn the_logic_module_is_one_wasm_or_one_js_file() {
+    for module in ["m.wasm", "m.js", "logic/widgets.bundle.js", "a.wasm.js"] {
+        let manifest = check(&with(&minimal(), "/logic", json!({ "module": module }))).unwrap();
+        assert_eq!(manifest.logic.unwrap().module.as_str(), module);
+    }
+    for module in [
+        "m.mjs",
+        "m.cjs",
+        "m.ts",
+        "m.jsx",
+        "m.JS",
+        "m.Wasm",
+        ".js",
+        "logic/.js",
+        "m.js/",
+        "../m.js",
+        "/m.js",
+        "m.js\u{0}",
+        "m\u{202E}sj.js",
+        "m.js.txt",
+        "m.wat",
+        "plugin.json",
+    ] {
+        refused_at(
+            check(&with(&minimal(), "/logic", json!({ "module": module }))),
+            "logic.module",
+        );
+    }
+    let error = check(&with(&minimal(), "/logic", json!({ "module": "m.ts" }))).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("neither a .wasm nor a .js module"),
+        "{error}"
+    );
 }
