@@ -1,0 +1,266 @@
+//! The themes that ship with the browser, and the accent swatches the settings offer.
+//!
+//! The default theme is the bottom layer of every look, so it is code: it cannot fail
+//! to parse and it sets every token. Its values are those of `ui/src/styles/tokens.css`
+//! before themes existed, so the default look draws the interface as it was. The other
+//! built-in themes are `theme.json` files read through the same parser and rules as any
+//! other theme; a test proves they pass.
+
+use crate::catalog::{Colour, Curve, Density, Font, Variant};
+use crate::colour::Rgba;
+use crate::resolve::Look;
+use crate::rules::Refusal;
+use crate::theme::Theme;
+
+/// The id of the default theme.
+pub const DEFAULT_ID: &str = "builtin.default";
+/// The default theme's name.
+pub const DEFAULT_NAME: &str = "Default";
+
+const fn hex(argb: u32) -> Rgba {
+    let [a, r, g, b] = argb.to_be_bytes();
+    Rgba { r, g, b, a }
+}
+
+/// Every colour of the default theme's `variant`, in [`Colour::ALL`] order. Opaque
+/// colours are written `0xFFrrggbb`; the alphas are the CSS ones rounded as the UI's
+/// style minifier rounds them (`rgba(255, 255, 255, 0.92)` is `#ffffffeb`).
+const fn default_colours(variant: Variant) -> [Rgba; Colour::ALL.len()] {
+    let tints = [
+        hex(0xFF4F_7FD9),
+        hex(0xFF4A_9A72),
+        hex(0xFFC4_A13D),
+        hex(0xFFC4_703D),
+        hex(0xFFC9_524D),
+        hex(0xFFC6_5377),
+        hex(0xFF8A_63C9),
+        hex(0xFF7D_838D),
+    ];
+    let main = match variant {
+        Variant::Dark => [
+            hex(0xFF1C_1C1E), // ground
+            hex(0xFF27_272A), // surface
+            hex(0x0FFF_FFFF), // fill
+            hex(0x0FFF_FFFF), // fill-hover
+            hex(0x1CFF_FFFF), // fill-active
+            hex(0x12FF_FFFF), // hairline
+            hex(0xEBFF_FFFF), // text
+            hex(0xB8FF_FFFF), // text-2
+            hex(0x99FF_FFFF), // text-3
+            hex(0x80FF_FFFF), // text-4
+            hex(0x52FF_FFFF), // text-off
+            hex(0x4DFF_FFFF), // focus
+            hex(0xFF4F_7FD9), // accent
+            hex(0xFF6C_C597), // good
+            hex(0xFFE6_B450), // warn
+            hex(0xFFFF_7B72), // bad
+            hex(0xFF6F_9BF0), // bar
+        ],
+        Variant::Light => [
+            hex(0xFFF2_F0EC), // ground
+            hex(0xFFFF_FFFF), // surface
+            hex(0x0D00_0000), // fill
+            hex(0x0D00_0000), // fill-hover
+            hex(0xFFFF_FFFF), // fill-active
+            hex(0x1400_0000), // hairline
+            hex(0xE000_0000), // text
+            hex(0xA800_0000), // text-2
+            hex(0x9900_0000), // text-3
+            hex(0x8C00_0000), // text-4
+            hex(0x4D00_0000), // text-off
+            hex(0x4D00_0000), // focus
+            hex(0xFF4F_7FD9), // accent
+            hex(0xFF2F_8A5B), // good
+            hex(0xFFA8_700A), // warn
+            hex(0xFFC9_362C), // bad
+            hex(0xFF3F_73D9), // bar
+        ],
+    };
+    let mut all = [hex(0); Colour::ALL.len()];
+    let mut i = 0;
+    while i < main.len() {
+        all[i] = main[i];
+        i += 1;
+    }
+    while i < all.len() {
+        all[i] = tints[i - main.len()];
+        i += 1;
+    }
+    all
+}
+
+/// The default theme's `variant`: every token, the radii left to the elements.
+pub fn default_look(variant: Variant) -> Look {
+    Look {
+        variant,
+        colours: default_colours(variant),
+        radius: [None; 3],
+        density: Density::Regular,
+        // `backdrop-filter: blur(18px)` and the glass colours' alphas in `tokens.css`.
+        glass_blur: 18.0,
+        glass_opacity: match variant {
+            Variant::Dark => 0.72,
+            Variant::Light => 0.78,
+        },
+        shadow: 1.0,
+        // `--spring` in `tokens.css`.
+        curve: Curve([0.22, 1.18, 0.36, 1.0]),
+        // The family `fonts.css` declares.
+        font: Font::Family("Inter Variable".to_string()),
+    }
+}
+
+/// The theme files of the other built-in themes, in the order the settings show them.
+const FILES: [&str; 3] = [
+    include_str!("../themes/fjord.json"),
+    include_str!("../themes/ember.json"),
+    include_str!("../themes/moss.json"),
+];
+
+/// The default theme as a [`Theme`]: no tokens of its own over the default looks.
+pub fn default_theme() -> Theme {
+    Theme {
+        schema: crate::theme::SCHEMA,
+        id: DEFAULT_ID.to_string(),
+        name: DEFAULT_NAME.to_string(),
+        dark: Some(crate::tokens::Tokens::new()),
+        light: Some(crate::tokens::Tokens::new()),
+    }
+}
+
+/// Every built-in theme, the default first. A built-in file that fails the checks is a
+/// bug in this crate (a test reads them all); it is returned as an error so the
+/// browser can say so and offer the others.
+pub fn themes() -> Vec<Result<Theme, Refusal>> {
+    std::iter::once(Ok(default_theme()))
+        .chain(FILES.iter().map(|text| Theme::parse_builtin(text)))
+        .collect()
+}
+
+/// An accent swatch of the settings: a name and its colour in each variant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Accent {
+    pub name: &'static str,
+    pub dark: Rgba,
+    pub light: Rgba,
+}
+
+impl Accent {
+    /// The swatch's colour in `variant`.
+    pub fn colour(self, variant: Variant) -> Rgba {
+        match variant {
+            Variant::Dark => self.dark,
+            Variant::Light => self.light,
+        }
+    }
+}
+
+/// The accent swatches, with the colours of `appearance.css` before themes existed.
+/// The light orange is darker than the dark one: `#d9822b` has only 2.93:1 against a
+/// white surface, below the rule's 3:1; `#cf7a26` has 3.25:1.
+pub const ACCENTS: [Accent; 6] = [
+    Accent {
+        name: "blue",
+        dark: hex(0xFF4F_7FD9),
+        light: hex(0xFF4F_7FD9),
+    },
+    Accent {
+        name: "green",
+        dark: hex(0xFF3F_9B6F),
+        light: hex(0xFF3F_9B6F),
+    },
+    Accent {
+        name: "purple",
+        dark: hex(0xFF8A_63D2),
+        light: hex(0xFF8A_63D2),
+    },
+    Accent {
+        name: "orange",
+        dark: hex(0xFFD9_822B),
+        light: hex(0xFFCF_7A26),
+    },
+    Accent {
+        name: "pink",
+        dark: hex(0xFFD2_5B8A),
+        light: hex(0xFFD2_5B8A),
+    },
+    Accent {
+        name: "graphite",
+        dark: hex(0xFF8A_8F98),
+        light: hex(0xFF8A_8F98),
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::{Token, Value};
+    use crate::rules::check_all;
+    use crate::tokens::Tokens;
+
+    #[test]
+    fn the_default_look_has_the_values_of_the_style_sheets() {
+        // Golden values from `tokens.css` and `appearance.css`, converted by hand:
+        // rgba(255, 255, 255, 0.92) -> 0.92 * 255 = 234.6 -> eb; 0.06 -> 15.3 -> 0f.
+        let dark = default_look(Variant::Dark);
+        assert_eq!(dark.colour(Colour::Ground).to_string(), "#1c1c1e");
+        assert_eq!(dark.colour(Colour::Text).to_string(), "#ffffffeb");
+        assert_eq!(dark.colour(Colour::Fill).to_string(), "#ffffff0f");
+        assert_eq!(dark.colour(Colour::TextOff).to_string(), "#ffffff52");
+        assert_eq!(dark.colour(Colour::TintGray).to_string(), "#7d838d");
+        // rgba(0, 0, 0, 0.88) -> 224.4 -> e0; 0.55 -> 140.25 -> 8c.
+        let light = default_look(Variant::Light);
+        assert_eq!(light.colour(Colour::Ground).to_string(), "#f2f0ec");
+        assert_eq!(light.colour(Colour::Text).to_string(), "#000000e0");
+        assert_eq!(light.colour(Colour::Text4).to_string(), "#0000008c");
+        assert_eq!(light.colour(Colour::Warn).to_string(), "#a8700a");
+        assert_eq!(light.colour(Colour::TintBlue).to_string(), "#4f7fd9");
+        assert_eq!(light.radius(), [None; 3]);
+    }
+
+    #[test]
+    fn every_built_in_theme_passes_the_rules_with_every_accent() {
+        let themes: Vec<Theme> = themes().into_iter().map(|t| t.unwrap()).collect();
+        assert_eq!(themes.len(), 1 + FILES.len());
+        for theme in &themes {
+            assert!(theme.id.starts_with("builtin."));
+            for variant in Variant::ALL {
+                // Built-in themes give both variants, so none mixes with another's.
+                assert!(theme.tokens(variant).is_some(), "{} {variant}", theme.id);
+                let look = theme.look(variant);
+                assert_eq!(check_all(&look), vec![], "{} {variant}", theme.id);
+                for accent in ACCENTS {
+                    let mut tokens = Tokens::new();
+                    tokens
+                        .set(
+                            Token::Colour(Colour::Accent),
+                            Value::Colour(accent.colour(variant)),
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        check_all(&look.clone().with(&tokens)),
+                        vec![],
+                        "{} {variant} {}",
+                        theme.id,
+                        accent.name
+                    );
+                }
+            }
+        }
+        let mut ids: Vec<&str> = themes.iter().map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), themes.len());
+    }
+
+    #[test]
+    fn accent_names_are_unique() {
+        for (i, a) in ACCENTS.iter().enumerate() {
+            assert!(
+                ACCENTS[i + 1..].iter().all(|b| b.name != a.name),
+                "{}",
+                a.name
+            );
+        }
+    }
+}

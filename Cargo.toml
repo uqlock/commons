@@ -1,0 +1,17 @@
+[package]
+name = "theme"
+version = "0.0.1"
+edition.workspace = true
+publish.workspace = true
+# Theme authors' tools check `theme.json` files with this code.
+license = "MIT OR Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+# `theme.json` is JSON, parsed into types that refuse unknown and duplicate fields.
+serde_json.workspace = true
+# A theme's name must already be in Normalization Form C (as plugin packages' text).
+unicode-normalization.workspace = true
