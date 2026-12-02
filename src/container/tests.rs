@@ -305,7 +305,7 @@ fn hostile_paths_are_refused() {
         b".json",
         b"a/.json",
         b"x.exe",
-        b"x.js",
+        b"x.mjs",
         b"x.json.exe",
         b"x.so",
         b"a/b/c/d/x.json",
@@ -588,6 +588,31 @@ fn a_module_must_be_the_one_the_logic_names() {
     other_module[0] = (MANIFEST_PATH, &logic);
     other_module.push(("other.wasm", b"\0asm"));
     assert!(check(&other_module).is_err());
+}
+
+#[test]
+fn a_javascript_module_is_a_module_like_a_webassembly_one() {
+    let js = manifest_json(Some("logic.js"));
+    let wasm = manifest_json(Some("logic.wasm"));
+    let declarative = manifest_json(None);
+    let with = |manifest: &[u8], extra: &[(&str, &[u8])]| {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            (MANIFEST_PATH, manifest),
+            ("icon.png", b"PNG"),
+            ("widgets/now.json", b"{}"),
+            ("settings.schema.json", b"{}"),
+        ];
+        files.extend_from_slice(extra);
+        check(&files)
+    };
+    assert_eq!(with(&js, &[("logic.js", b"export {};")]), Ok(()));
+    // A stray script beside a declarative manifest, beside WebAssembly logic, beside
+    // script logic, and WebAssembly beside script logic.
+    let wasm_bytes: &[u8] = b"\0asm";
+    assert!(with(&declarative, &[("stray.js", b"")]).is_err());
+    assert!(with(&wasm, &[("logic.wasm", wasm_bytes), ("stray.js", b"")]).is_err());
+    assert!(with(&js, &[("logic.js", b""), ("other.js", b"")]).is_err());
+    assert!(with(&js, &[("logic.js", b""), ("logic.wasm", wasm_bytes)]).is_err());
 }
 
 #[test]

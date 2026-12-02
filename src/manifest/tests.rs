@@ -158,7 +158,8 @@ fn full() -> Value {
           "icon": "menu.png", "when": "link", "receives": ["link.url"]
         }],
         "hotkeys": [{ "command": "run", "suggested": "Ctrl+Alt+A" }],
-        "settings": { "schema": "settings.json", "version": 2 }
+        "settings": { "schema": "settings.json", "version": 2 },
+        "themes": [{ "id": "dusk", "file": "themes/dusk.json" }]
       },
       "update": { "release_url": "https://example.org/agent/release.json" }
     })
@@ -874,6 +875,7 @@ const PATH_FIELDS: &[(&str, &str)] = &[
     ("/contributes/data_sources/0/file", "json"),
     ("/contributes/menus/0/icon", "png"),
     ("/contributes/settings/schema", "json"),
+    ("/contributes/themes/0/file", "json"),
 ];
 
 #[test]
@@ -913,6 +915,7 @@ fn a_json_file_is_named_by_one_contribution_only() {
     let pointers = [
         "/contributes/widgets/0/file",
         "/contributes/data_sources/0/file",
+        "/contributes/themes/0/file",
         "/contributes/settings/schema",
     ];
     for (i, first) in pointers.iter().enumerate() {
@@ -933,6 +936,57 @@ fn a_json_file_is_named_by_one_contribution_only() {
 }
 
 // ------------------------------------------------------------------ logic
+
+#[test]
+fn a_logic_module_is_webassembly_or_javascript() {
+    for (module, ok) in [
+        ("m.wasm", true),
+        ("logic/m.js", true),
+        ("m.mjs", false),
+        ("m.ts", false),
+        ("m.json", false),
+        ("m.js.txt", false),
+    ] {
+        let manifest = with(&minimal(), "/logic", json!({ "module": module }));
+        assert_eq!(check(&manifest).is_ok(), ok, "{module}");
+    }
+}
+
+#[test]
+fn a_package_of_themes_alone_is_theme_only() {
+    let themes = with(
+        &minimal(),
+        "/contributes",
+        json!({ "themes": [{ "id": "dusk", "file": "themes/dusk.json" }] }),
+    );
+    assert!(check(&themes).unwrap().is_theme_only());
+    assert!(!check(&minimal()).unwrap().is_theme_only());
+    assert!(!check(&full()).unwrap().is_theme_only());
+    // Anything a plugin can do besides themes makes it a plugin.
+    for (pointer, value) in [
+        ("/logic", json!({ "module": "m.wasm" })),
+        ("/capabilities", json!({ "optional": ["tabs.read"] })),
+        (
+            "/contributes/commands",
+            json!([{ "id": "a", "title": "A" }]),
+        ),
+        (
+            "/contributes/widgets",
+            json!([{ "id": "a", "file": "a.json" }]),
+        ),
+        (
+            "/contributes/data_sources",
+            json!([{ "id": "a", "file": "a.json" }]),
+        ),
+        (
+            "/contributes/settings",
+            json!({ "schema": "s.json", "version": 1 }),
+        ),
+    ] {
+        let manifest = check(&with(&themes, pointer, value)).unwrap();
+        assert!(!manifest.is_theme_only(), "{pointer}");
+    }
+}
 
 #[test]
 fn memory_limit_at_and_past_its_bounds() {
@@ -1456,16 +1510,18 @@ enum Kind {
     Menus,
     Hotkeys,
     Settings,
+    Themes,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    const ALL: [Kind; 7] = [
         Kind::Commands,
         Kind::Widgets,
         Kind::DataSources,
         Kind::Menus,
         Kind::Hotkeys,
         Kind::Settings,
+        Kind::Themes,
     ];
 
     /// How many contributions of this kind a parsed manifest holds. The destructuring
@@ -1479,6 +1535,7 @@ impl Kind {
             menus,
             hotkeys,
             settings,
+            themes,
         } = contributes;
         match self {
             Kind::Commands => commands.len(),
@@ -1487,6 +1544,7 @@ impl Kind {
             Kind::Menus => menus.len(),
             Kind::Hotkeys => hotkeys.len(),
             Kind::Settings => usize::from(settings.is_some()),
+            Kind::Themes => themes.len(),
         }
     }
 
@@ -1499,6 +1557,7 @@ impl Kind {
             Kind::Menus => "menus",
             Kind::Hotkeys => "hotkeys",
             Kind::Settings => "settings",
+            Kind::Themes => "themes",
         }
     }
 
@@ -1519,6 +1578,7 @@ impl Kind {
                 "hotkeys": [{ "command": "go", "suggested": "Ctrl+Shift+G" }]
             }),
             Kind::Settings => json!({ "settings": { "schema": "s.json", "version": 1 } }),
+            Kind::Themes => json!({ "themes": [{ "id": "t", "file": "t.json" }] }),
         };
         with(&minimal(), "/contributes", contributes)
     }
@@ -1723,6 +1783,28 @@ impl Kind {
                     "contributes.settings.version",
                 ),
             ],
+            Kind::Themes => vec![
+                (
+                    "/contributes/themes/0/id",
+                    json!("T"),
+                    "contributes.themes[0].id",
+                ),
+                (
+                    "/contributes/themes/0/file",
+                    json!("t.wasm"),
+                    "contributes.themes[0].file",
+                ),
+                (
+                    "/contributes/themes/1",
+                    json!({ "id": "t", "file": "u.json" }),
+                    "contributes.themes[1].id",
+                ),
+                (
+                    "/contributes/themes/1",
+                    json!({ "id": "u", "file": "t.json" }),
+                    "contributes.themes[1].file",
+                ),
+            ],
         }
     }
 }
@@ -1800,7 +1882,7 @@ fn many(kind: Kind, count: usize) -> Value {
     let list: Vec<Value> = (0..count)
         .map(|i| match kind {
             Kind::Commands => commands[i].clone(),
-            Kind::Widgets | Kind::DataSources => {
+            Kind::Widgets | Kind::DataSources | Kind::Themes => {
                 json!({ "id": format!("x{i}"), "file": format!("{}/{i}.json", kind.field()) })
             }
             Kind::Menus => json!({
@@ -1824,6 +1906,7 @@ fn every_contribution_list_has_its_limit() {
             Kind::Commands => MAX_COMMANDS,
             Kind::Widgets => MAX_WIDGETS,
             Kind::DataSources => MAX_DATA_SOURCES,
+            Kind::Themes => MAX_THEMES,
             Kind::Menus => MAX_MENUS,
             Kind::Hotkeys => MAX_HOTKEYS,
             // One settings schema per plugin: an object, not a list.

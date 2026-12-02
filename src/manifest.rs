@@ -65,6 +65,8 @@ pub const MAX_COMMANDS: usize = 64;
 pub const MAX_WIDGETS: usize = 32;
 /// Most data sources (the per-plugin budget of declarative data sources).
 pub const MAX_DATA_SOURCES: usize = 8;
+/// Most themes in `contributes.themes`.
+pub const MAX_THEMES: usize = 8;
 /// Most context menu entries.
 pub const MAX_MENUS: usize = 64;
 /// Most hotkey suggestions.
@@ -216,9 +218,29 @@ impl Manifest {
                 .filter_map(|menu| menu.icon.as_ref()),
         );
         files.extend(contributes.settings.iter().map(|settings| &settings.schema));
+        files.extend(contributes.themes.iter().map(|theme| &theme.file));
         let mut seen = HashSet::new();
         files.retain(|path| seen.insert(*path));
         files
+    }
+
+    /// Whether the package only contributes themes: no logic, capability, event,
+    /// replaced piece or other contribution. Such a package changes how the browser
+    /// looks and can neither run code nor read anything, which its install card says.
+    pub fn is_theme_only(&self) -> bool {
+        let c = &self.contributes;
+        !c.themes.is_empty()
+            && self.logic.is_none()
+            && self.required.is_empty()
+            && self.optional.is_empty()
+            && self.events.is_empty()
+            && self.replaces.is_empty()
+            && c.commands.is_empty()
+            && c.widgets.is_empty()
+            && c.data_sources.is_empty()
+            && c.menus.is_empty()
+            && c.hotkeys.is_empty()
+            && c.settings.is_none()
     }
 }
 
@@ -231,10 +253,11 @@ pub struct Publisher {
     pub url: Option<String>,
 }
 
-/// The plugin's WebAssembly module and its memory limit.
+/// The plugin's logic module and its memory limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Logic {
-    /// The `.wasm` module in the package.
+    /// The module in the package: a `.wasm` module, or a `.js` module built by the
+    /// JavaScript SDK (ADR 0030).
     pub module: PackagePath,
     /// Memory limit in MiB, within [`MEMORY_MIB`].
     pub memory_mib: u32,
@@ -320,6 +343,9 @@ pub struct Contributions {
     pub hotkeys: Vec<HotkeyContribution>,
     /// The settings schema, if the plugin has settings.
     pub settings: Option<SettingsContribution>,
+    /// Themes (`theme.json` files, ADR 0029), checked by the theme parser when the
+    /// package is installed.
+    pub themes: Vec<FileContribution>,
 }
 
 /// A command menus, hotkeys and controls can run.
@@ -505,6 +531,8 @@ mod raw {
         pub hotkeys: Vec<Hotkey>,
         #[serde(default, deserialize_with = "present")]
         pub settings: Option<Settings>,
+        #[serde(default)]
+        pub themes: Vec<FileRef>,
     }
 
     #[derive(Deserialize)]
@@ -616,6 +644,7 @@ const LIST_FIELDS: &[&str] = &[
     "data_sources",
     "menus",
     "hotkeys",
+    "themes",
     "receives",
 ];
 
@@ -675,7 +704,7 @@ fn check_contribution_id(id: &str) -> Result<(), String> {
 
 /// The plugin id: lowercase reverse-DNS, at least two labels of `[a-z0-9-]`, none
 /// starting or ending with `-`, and not reserved for the browser.
-pub(crate) fn check_id(id: &str) -> Result<(), String> {
+pub fn check_id(id: &str) -> Result<(), String> {
     if !ID_LEN.contains(&id.len()) {
         return Err(format!(
             "is not {} to {} bytes long",
@@ -775,10 +804,13 @@ impl Checker<'_> {
         let logic = match raw.logic {
             None => None,
             Some(logic) => {
-                let module = at(
-                    "logic.module",
-                    PackagePath::parse(&logic.module, FileKind::Wasm),
-                )?;
+                // A `.js` module runs in the JavaScript host; anything else must be `.wasm`.
+                let kind = if logic.module.ends_with(".js") {
+                    FileKind::Js
+                } else {
+                    FileKind::Wasm
+                };
+                let module = at("logic.module", PackagePath::parse(&logic.module, kind))?;
                 let memory_mib = logic.memory_mib.unwrap_or(DEFAULT_MEMORY_MIB);
                 if !MEMORY_MIB.contains(&memory_mib) {
                     return Err(ManifestError::new(
@@ -1055,6 +1087,7 @@ impl Checker<'_> {
         };
         let widgets = file_contributions("widgets", &raw.widgets, MAX_WIDGETS)?;
         let data_sources = file_contributions("data_sources", &raw.data_sources, MAX_DATA_SOURCES)?;
+        let themes = file_contributions("themes", &raw.themes, MAX_THEMES)?;
 
         at_most("contributes.menus", &raw.menus, MAX_MENUS)?;
         let mut menus = Vec::new();
@@ -1202,6 +1235,7 @@ impl Checker<'_> {
             menus,
             hotkeys,
             settings,
+            themes,
         })
     }
 

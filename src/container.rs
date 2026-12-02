@@ -55,11 +55,12 @@ pub const MAX_ICON: usize = 256 * 1024;
 pub const MANIFEST_PATH: &str = "plugin.json";
 /// The key rotation chain's path, when the package carries one.
 pub const ROTATION_PATH: &str = "key-rotation.json";
-/// The file extensions a package may hold, without the dot. A `.wasm` file must be the
-/// one module the manifest's `logic.module` names. Each is there for: `json` the
-/// manifest, contributions' declarations, settings schemas and the rotation chain;
-/// `png` icons; `wasm` the plugin's logic; `txt` licences and notices.
-pub const EXTENSIONS: &[&str] = &["json", "png", "wasm", "txt"];
+/// The file extensions a package may hold, without the dot. A `.wasm` or `.js` file must
+/// be the one module the manifest's `logic.module` names. Each is there for: `json` the
+/// manifest, contributions' declarations, settings schemas, themes and the rotation
+/// chain; `png` icons; `wasm` and `js` the plugin's logic (`js` from the JavaScript SDK,
+/// ADR 0030); `txt` licences and notices.
+pub const EXTENSIONS: &[&str] = &["json", "png", "wasm", "js", "txt"];
 
 /// The domain string that starts every signed package header. It does not contain the
 /// product's name and never changes with a rename.
@@ -415,8 +416,8 @@ impl<'a> Package<'a> {
     }
 
     /// Checks the files against the parsed manifest: every file it names is in the
-    /// package, the icon is at most [`MAX_ICON`] bytes, a `.wasm` file is the module
-    /// `logic.module` names, and a key rotation chain is about the manifest's id.
+    /// package, the icon is at most [`MAX_ICON`] bytes, a `.wasm` or `.js` file is the
+    /// module `logic.module` names, and a key rotation chain is about the manifest's id.
     /// The contents of widget, data source and settings files are checked by their
     /// own validators.
     pub fn check_manifest(&self, manifest: &Manifest) -> Result<(), ContainerError> {
@@ -441,7 +442,7 @@ impl<'a> Package<'a> {
         if let Some(entry) = self
             .entries
             .iter()
-            .find(|entry| entry.path.ends_with(".wasm") && Some(entry.path) != module)
+            .find(|entry| is_module(entry.path) && Some(entry.path) != module)
         {
             return Err(ContainerError::Contents(format!(
                 "{} is not the module the manifest's logic names",
@@ -459,6 +460,12 @@ impl<'a> Package<'a> {
         }
         Ok(())
     }
+}
+
+/// Whether `path` is a logic module (`.wasm`, or `.js` from the JavaScript SDK). Page
+/// scripts, which would be `.js` files too (ADR 0035), are not part of the format yet.
+fn is_module(path: &str) -> bool {
+    path.ends_with(".wasm") || path.ends_with(".js")
 }
 
 /// Writes an unsigned package holding `files` (path and contents): the manifest first,

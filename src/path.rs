@@ -26,6 +26,8 @@ pub enum FileKind {
     Png,
     /// A WebAssembly module (`.wasm`).
     Wasm,
+    /// A JavaScript module (`.js`), the logic the JavaScript SDK bundles (ADR 0030).
+    Js,
 }
 
 impl FileKind {
@@ -35,6 +37,7 @@ impl FileKind {
             FileKind::Json => "json",
             FileKind::Png => "png",
             FileKind::Wasm => "wasm",
+            FileKind::Js => "js",
         }
     }
 }
