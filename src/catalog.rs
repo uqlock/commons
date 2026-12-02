@@ -139,6 +139,30 @@ impl Font {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Curve(pub [f64; 4]);
 
+impl Curve {
+    /// The curve's progress at time `x` (0 to 1), as CSS computes `cubic-bezier()`:
+    /// the curve's parameter for `x` is found by bisection, which converges for every
+    /// curve whose x coordinates lie in 0 to 1 (x then grows with the parameter).
+    pub fn y_at(self, x: f64) -> f64 {
+        let [x1, y1, x2, y2] = self.0;
+        let x = x.clamp(0.0, 1.0);
+        let bezier = |p1: f64, p2: f64, t: f64| {
+            let u = 1.0 - t;
+            3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t
+        };
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..60 {
+            let mid = (low + high) / 2.0;
+            if bezier(x1, x2, mid) < x {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        bezier(y1, y2, (low + high) / 2.0)
+    }
+}
+
 /// The range of the curve's x coordinates (CSS requires 0 to 1).
 pub const CURVE_X: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 /// The range of the curve's y coordinates: enough for an overshoot of half the move.
@@ -266,6 +290,25 @@ mod tests {
                 assert_eq!(Token::from_name(&token.name().replace('-', "_")), None);
             }
         }
+    }
+
+    #[test]
+    fn curves_give_the_progress_css_gives() {
+        // `linear` as a curve is the identity.
+        let linear = Curve([0.0, 0.0, 1.0, 1.0]);
+        for x in [0.0, 0.25, 0.5, 0.9, 1.0] {
+            assert!((linear.y_at(x) - x).abs() < 1e-9, "{x}");
+        }
+        // A symmetric curve passes through its middle: for (0.42, 0, 0.58, 1) at t 0.5,
+        // x = 3 * 0.25 * 0.5 * 0.42 + 3 * 0.5 * 0.25 * 0.58 + 0.125 = 0.5, y = 0.5.
+        assert!((Curve([0.42, 0.0, 0.58, 1.0]).y_at(0.5) - 0.5).abs() < 1e-9);
+        // Ends are fixed, and an overshooting spring passes 1 before settling: at t 0.75,
+        // x = 3 * 0.0625 * 0.75 * 0.22 + 3 * 0.25 * 0.5625 * 0.36 + 0.4219 = 0.6047 and
+        // y = 3 * 0.0625 * 0.75 * 1.18 + 3 * 0.25 * 0.5625 + 0.4219 = 1.0096.
+        let spring = Curve([0.22, 1.18, 0.36, 1.0]);
+        assert!(spring.y_at(0.0).abs() < 1e-9);
+        assert!((spring.y_at(1.0) - 1.0).abs() < 1e-9);
+        assert!(spring.y_at(0.6) > 1.0);
     }
 
     #[test]
