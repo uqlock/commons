@@ -191,6 +191,29 @@ pub struct Manifest {
     pub release_url: Option<String>,
 }
 
+impl Manifest {
+    /// Every file the manifest names, each once: the icon, the logic module, widget and
+    /// data source files, menu entry icons and the settings schema. Each must be in the
+    /// package, with the extension of the kind expected there.
+    pub fn files(&self) -> Vec<&PackagePath> {
+        let mut files = vec![&self.icon];
+        files.extend(self.logic.iter().map(|logic| &logic.module));
+        let contributes = &self.contributes;
+        files.extend(contributes.widgets.iter().map(|widget| &widget.file));
+        files.extend(contributes.data_sources.iter().map(|source| &source.file));
+        files.extend(
+            contributes
+                .menus
+                .iter()
+                .filter_map(|menu| menu.icon.as_ref()),
+        );
+        files.extend(contributes.settings.iter().map(|settings| &settings.schema));
+        let mut seen = HashSet::new();
+        files.retain(|path| seen.insert(*path));
+        files
+    }
+}
+
 /// Who publishes the plugin, as the publisher states it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publisher {
@@ -549,6 +572,28 @@ pub fn parse(bytes: &[u8], vocabulary: &dyn Vocabulary) -> Result<Manifest, Mani
     Checker { vocabulary }.manifest(manifest)
 }
 
+/// Reads only a manifest's `id` and `version`, each checked by its own rule, for tools
+/// that name a package file (`<id>-<version>`) before the whole manifest is checked.
+/// It is not a check of the manifest: [`parse`] is.
+pub fn identity(bytes: &[u8]) -> Result<(String, Version), ManifestError> {
+    if bytes.len() > MAX_MANIFEST {
+        return Err(ManifestError::new(
+            "",
+            format!("the manifest is larger than {MAX_MANIFEST} bytes"),
+        ));
+    }
+    let tree: serde_json::Value = serde_json::from_slice(bytes).map_err(json_error)?;
+    let text = |field: &str| match tree.get(field) {
+        Some(serde_json::Value::String(text)) => Ok(text.clone()),
+        Some(_) => Err(ManifestError::new(field, "is not a string")),
+        None => Err(ManifestError::new(field, "is missing")),
+    };
+    let id = text("id")?;
+    at("id", check_id(&id))?;
+    let version = at("version", Version::parse(&text("version")?))?;
+    Ok((id, version))
+}
+
 /// Fields whose values are JSON arrays; every other value that is an array is refused.
 const LIST_FIELDS: &[&str] = &[
     "required",
@@ -619,7 +664,7 @@ fn check_contribution_id(id: &str) -> Result<(), String> {
 
 /// The plugin id: lowercase reverse-DNS, at least two labels of `[a-z0-9-]`, none
 /// starting or ending with `-`, and not reserved for the browser.
-fn check_id(id: &str) -> Result<(), String> {
+pub(crate) fn check_id(id: &str) -> Result<(), String> {
     if !ID_LEN.contains(&id.len()) {
         return Err(format!(
             "is not {} to {} bytes long",

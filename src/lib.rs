@@ -7,9 +7,13 @@
 //! CEF or on the browser. Where a check needs one of the browser's catalogs, the caller
 //! passes it in ([`manifest::Vocabulary`]).
 
+pub mod container;
 mod host;
+pub mod key;
+pub mod keyfile;
 pub mod manifest;
 pub mod names;
 pub mod path;
+pub mod rotation;
 mod text;
 pub mod version;

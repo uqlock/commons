@@ -16,3 +16,11 @@ serde_json.workspace = true
 # Plain-text fields must already be in Normalization Form C: text that is not is
 # refused rather than normalized, so what the user sees is what the package says.
 unicode-normalization.workspace = true
+# Ed25519 signatures of packages and key rotation statements.
+ed25519-dalek.workspace = true
+# SHA-256 of each file in a package and of publisher keys (fingerprints).
+sha2.workspace = true
+# Sealing publisher key files with a passphrase (`keyfile`), as the vault seals data.
+argon2.workspace = true
+chacha20poly1305.workspace = true
+zeroize.workspace = true

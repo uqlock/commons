@@ -49,30 +49,8 @@ impl PackagePath {
     /// [`MAX_SEGMENTS`] segments, no empty, `.` or `..` segment, ending in `kind`'s
     /// extension, and not one of the paths reserved for the container itself.
     pub fn parse(path: &str, kind: FileKind) -> Result<PackagePath, String> {
-        if path.is_empty() {
-            return Err("is empty".to_string());
-        }
-        if path.len() > MAX_PATH {
-            return Err(format!("is longer than {MAX_PATH} bytes"));
-        }
-        let segments: Vec<&str> = path.split('/').collect();
-        if segments.len() > MAX_SEGMENTS {
-            return Err(format!("has more than {MAX_SEGMENTS} segments"));
-        }
-        for segment in &segments {
-            if segment.is_empty() || *segment == "." || *segment == ".." {
-                return Err("has an empty, . or .. segment".to_string());
-            }
-            if !segment.bytes().all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-            }) {
-                return Err("has characters other than a-z, 0-9, ., _, - and /".to_string());
-            }
-        }
-        let name = segments.last().copied().unwrap_or_default();
-        match name.rsplit_once('.') {
-            Some((stem, extension)) if !stem.is_empty() && extension == kind.extension() => {}
-            _ => return Err(format!("is not a .{} file", kind.extension())),
+        if extension(path)? != kind.extension() {
+            return Err(format!("is not a .{} file", kind.extension()));
         }
         if RESERVED.contains(&path) {
             return Err("names a file the package reserves for itself".to_string());
@@ -83,6 +61,38 @@ impl PackagePath {
     /// The path as the package spells it.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Checks the rules every package path follows, in the container and in the manifest:
+/// 1 to [`MAX_PATH`] bytes of `[a-z0-9._-]` segments separated by `/`, at most
+/// [`MAX_SEGMENTS`] segments, no empty, `.` or `..` segment, and a last segment with a
+/// non-empty name before its extension. Returns the extension, without the dot.
+pub(crate) fn extension(path: &str) -> Result<&str, String> {
+    if path.is_empty() {
+        return Err("is empty".to_string());
+    }
+    if path.len() > MAX_PATH {
+        return Err(format!("is longer than {MAX_PATH} bytes"));
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() > MAX_SEGMENTS {
+        return Err(format!("has more than {MAX_SEGMENTS} segments"));
+    }
+    for segment in &segments {
+        if segment.is_empty() || *segment == "." || *segment == ".." {
+            return Err("has an empty, . or .. segment".to_string());
+        }
+        if !segment.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        }) {
+            return Err("has characters other than a-z, 0-9, ., _, - and /".to_string());
+        }
+    }
+    let name = segments.last().copied().unwrap_or_default();
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => Ok(extension),
+        _ => Err("has no extension".to_string()),
     }
 }
 
