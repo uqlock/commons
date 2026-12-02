@@ -231,10 +231,11 @@ pub struct Publisher {
     pub url: Option<String>,
 }
 
-/// The plugin's WebAssembly module and its memory limit.
+/// The plugin's logic module and its memory limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Logic {
-    /// The `.wasm` module in the package.
+    /// The module in the package: a `.wasm` WebAssembly module, or a `.js` module built
+    /// by the JavaScript SDK (ADR 0030). Its extension decides which plugin host runs it.
     pub module: PackagePath,
     /// Memory limit in MiB, within [`MEMORY_MIB`].
     pub memory_mib: u32,
@@ -725,6 +726,18 @@ struct Checker<'a> {
     vocabulary: &'a dyn Vocabulary,
 }
 
+/// The logic module's path: one `.wasm` or one `.js` file of the package (ADR 0030).
+fn logic_module(path: &str) -> Result<PackagePath, String> {
+    PackagePath::parse(path, FileKind::Wasm)
+        .or_else(|_| PackagePath::parse(path, FileKind::Js))
+        .map_err(|e| match crate::path::extension(path) {
+            Ok(extension) if extension != "wasm" && extension != "js" => {
+                "is neither a .wasm nor a .js module".to_string()
+            }
+            _ => e,
+        })
+}
+
 /// `result` with its error, if any, attributed to `field`.
 fn at<T>(field: &str, result: Result<T, String>) -> Result<T, ManifestError> {
     result.map_err(|problem| ManifestError::new(field, problem))
@@ -775,10 +788,7 @@ impl Checker<'_> {
         let logic = match raw.logic {
             None => None,
             Some(logic) => {
-                let module = at(
-                    "logic.module",
-                    PackagePath::parse(&logic.module, FileKind::Wasm),
-                )?;
+                let module = at("logic.module", logic_module(&logic.module))?;
                 let memory_mib = logic.memory_mib.unwrap_or(DEFAULT_MEMORY_MIB);
                 if !MEMORY_MIB.contains(&memory_mib) {
                     return Err(ManifestError::new(
