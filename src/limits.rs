@@ -29,8 +29,11 @@ pub const MAX_RESPONSE_BODY_BYTES: u32 = 4 * 1024 * 1024;
 /// Largest streamed response chunk (`net_chunk`).
 pub const MAX_NET_CHUNK_BYTES: u32 = 64 * 1024;
 
-/// The protocol version both sides must speak (ipc, section 8).
-pub const PROTOCOL: u32 = 1;
+/// The protocol version both sides must speak (ipc, section 8). Version 2 added the
+/// answers that carry values (`value`, `config`, `keys`, `usage`, `tabs`, `tab`,
+/// `opened`, `workspaces`, `groups`, `created`): a host of version 1 would refuse them
+/// as unknown, so the versions cannot mix.
+pub const PROTOCOL: u32 = 2;
 
 /// Calls one instance may have outstanding (ipc, section 3). Enforced by the host and
 /// the browser, which count calls; no single message can exceed it.
@@ -110,6 +113,13 @@ pub const MAX_STORAGE_KEY_BYTES: usize = 128;
 pub const MAX_STORAGE_VALUE_BYTES: usize = 64 * 1024;
 /// Most keys one `storage_list` returns (storage-and-network, section 1.3).
 pub const MAX_STORAGE_LIST: u32 = 1_000;
+/// Tabs in one `tabs` answer. Not documented: the browser also stops adding tabs before
+/// the answer outgrows a message and says there are `more`.
+pub const MAX_LISTED_TABS: usize = 1_000;
+/// Workspaces in one `workspaces` answer. Not documented.
+pub const MAX_LISTED_WORKSPACES: usize = 256;
+/// Groups in one `groups` answer. Not documented.
+pub const MAX_LISTED_GROUPS: usize = 1_000;
 /// Rows one `history_query` returns (host-api, section 3.2).
 pub const MAX_HISTORY_ROWS: u32 = 100;
 /// Longest history search text. Not documented.

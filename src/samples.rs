@@ -20,8 +20,8 @@ use crate::names::{
     CapabilityName, IconName, InstanceKey, Key, Locale, Placement, StorageKey, Token, WidgetId,
 };
 use crate::request::{
-    CallResult, Error, ErrorCode, HeaderName, HeaderValue, MenuAnchor, MenuItem, Method, ModalSize,
-    NotifyAction, PluginRequest, Response, SuggestionRow, Tone,
+    CallResult, Error, ErrorCode, GroupInfo, HeaderName, HeaderValue, MenuAnchor, MenuItem, Method,
+    ModalSize, NotifyAction, PluginRequest, Response, SuggestionRow, TabInfo, Tone, WorkspaceInfo,
 };
 use crate::text::{List, Text};
 use crate::{events::EventKind, limits::PROTOCOL};
@@ -180,7 +180,10 @@ pub fn requests() -> Vec<PluginRequest> {
                 title: text("Open"),
             }])),
         },
-        R::TabsList { workspace: Some(1) },
+        R::TabsList {
+            workspace: Some(1),
+            after: Some(4),
+        },
         R::TabGet { tab: 7 },
         R::TabOpen {
             url: text("https://example.org/"),
@@ -270,6 +273,21 @@ pub fn requests() -> Vec<PluginRequest> {
     requests
 }
 
+/// A tab whose location carries every field.
+pub fn tab_info() -> TabInfo {
+    TabInfo {
+        tab: 7,
+        workspace: 1,
+        group: Some(3),
+        active: false,
+        pinned: true,
+        muted: false,
+        audible: true,
+        sleeping: false,
+        location: crate::events::Location::of("https://example.org/a?b=c", "Example"),
+    }
+}
+
 /// One response of every kind, in declaration order.
 pub fn responses() -> Vec<Response> {
     let responses = vec![
@@ -278,6 +296,46 @@ pub fn responses() -> Vec<Response> {
             status: 200,
             headers: list(vec![header("content-type", "application/json")]),
         },
+        Response::Value { value: json() },
+        Response::Config { config: json() },
+        Response::Keys {
+            keys: list(vec![
+                StorageKey::new("notes/1").unwrap(),
+                StorageKey::new("notes/2").unwrap(),
+            ]),
+            more: true,
+        },
+        Response::Usage {
+            bytes: 2_048,
+            keys: 2,
+            quota_bytes: 1024 * 1024,
+            max_keys: 10_000,
+        },
+        Response::Tabs {
+            tabs: list(vec![tab_info()]),
+            more: false,
+        },
+        Response::Tab { tab: tab_info() },
+        Response::Opened { tab: 8 },
+        Response::Workspaces {
+            workspaces: list(vec![WorkspaceInfo {
+                workspace: 1,
+                name: text("Work"),
+                icon: text("home"),
+                color: text("blue"),
+                active: true,
+            }]),
+        },
+        Response::Groups {
+            groups: list(vec![GroupInfo {
+                group: 3,
+                workspace: 1,
+                name: text("Reading"),
+                color: text("green"),
+                collapsed: false,
+            }]),
+        },
+        Response::Created { id: 5 },
     ];
     let kinds: Vec<_> = responses.iter().map(Response::kind).collect();
     assert_eq!(kinds, crate::request::ResponseKind::ALL);
