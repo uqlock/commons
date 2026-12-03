@@ -41,7 +41,7 @@
             },
             "else": {
               "kind": "sidebar",
-              "width": 248,
+              "width": 272,
               "children": [
                 {
                   "kind": "when",
@@ -85,7 +85,7 @@
             },
             "else": {
               "kind": "sidebar",
-              "width": 248,
+              "width": 272,
               "children": [
                 {
                   "kind": "when",

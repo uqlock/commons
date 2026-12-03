@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn refusals_name_the_variant_the_token_and_the_rule() {
-        let look = with(Variant::Light, Colour::Text2, Rgba::rgb(0xf2, 0xf0, 0xec));
+        let look = with(Variant::Light, Colour::Text2, Rgba::rgb(0xe6, 0xe4, 0xdf));
         let first = check(&look).unwrap_err();
         assert_eq!(
             first.to_string(),

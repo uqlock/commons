@@ -79,7 +79,7 @@ fn the_browser_layout_arranges_the_window_as_before_in_every_combination() {
     );
     // Written from the browser's constants before layouts existed: the top bar is 40
     // DIP (`TOP_BAR_HEIGHT` in shell/top_bar.rs) with the navigation at its start and
-    // the address field when it is at the top; the sidebar is 248 DIP, 52 compact
+    // the address field when it is at the top; the sidebar is 272 DIP, 52 compact
     // (`SIDEBAR_WIDTH`, `COMPACT_SIDEBAR_WIDTH` in shell/window.rs), holding the
     // address field when it is there, the tabs and the footer row.
     for address_bar in [AddressBar::Sidebar, AddressBar::Top] {
@@ -112,7 +112,7 @@ fn the_browser_layout_arranges_the_window_as_before_in_every_combination() {
                                 pieces: bar,
                             },
                             sidebar: Bar {
-                                size: if compact { 52 } else { 248 },
+                                size: if compact { 52 } else { 272 },
                                 pieces: column,
                             },
                             sidebar_side: side,

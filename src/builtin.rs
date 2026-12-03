@@ -58,18 +58,18 @@ const fn default_colours(variant: Variant) -> [Rgba; Colour::ALL.len()] {
             hex(0xFF6F_9BF0), // bar
         ],
         Variant::Light => [
-            hex(0xFFF2_F0EC), // ground
-            hex(0xFFFF_FFFF), // surface
-            hex(0x0D00_0000), // fill
-            hex(0x0D00_0000), // fill-hover
-            hex(0xFFFF_FFFF), // fill-active
-            hex(0x1400_0000), // hairline
-            hex(0xE000_0000), // text
-            hex(0xA800_0000), // text-2
-            hex(0x9900_0000), // text-3
-            hex(0x8C00_0000), // text-4
-            hex(0x4D00_0000), // text-off
-            hex(0x4D00_0000), // focus
+            hex(0xFFE6_E4DF), // ground
+            hex(0xFFF6_F5F2), // surface
+            hex(0x0E00_0000), // fill
+            hex(0x1100_0000), // fill-hover
+            hex(0xFFF8_F7F4), // fill-active
+            hex(0x1F00_0000), // hairline
+            hex(0xE600_0000), // text
+            hex(0xBD00_0000), // text-2
+            hex(0xA300_0000), // text-3
+            hex(0x9400_0000), // text-4
+            hex(0x5700_0000), // text-off
+            hex(0x5C00_0000), // focus
             hex(0xFF4F_7FD9), // accent
             hex(0xFF2F_8A5B), // good
             hex(0xFFA8_700A), // warn
@@ -105,7 +105,7 @@ pub fn default_look(variant: Variant) -> Look {
         },
         shadow: 1.0,
         // `--spring` in `tokens.css`.
-        curve: Curve([0.22, 1.18, 0.36, 1.0]),
+        curve: Curve([0.2, 0.0, 0.0, 1.0]),
         // The family `fonts.css` declares.
         font: Font::Family("Inter Variable".to_string()),
     }
@@ -166,8 +166,8 @@ impl Accent {
 }
 
 /// The accent swatches, with the colours of `appearance.css` before themes existed.
-/// The light orange is darker than the dark one: `#d9822b` has only 2.93:1 against a
-/// white surface, below the rule's 3:1; `#cf7a26` has 3.25:1.
+/// The light orange is darker than the dark one: `#d9822b` has only 2.67:1 against the
+/// light surface (`#f6f5f2`), below the rule's 3:1; `#c87322` has 3.25:1.
 pub const ACCENTS: [Accent; 6] = [
     Accent {
         name: "blue",
@@ -187,7 +187,7 @@ pub const ACCENTS: [Accent; 6] = [
     Accent {
         name: "orange",
         dark: hex(0xFFD9_822B),
-        light: hex(0xFFCF_7A26),
+        light: hex(0xFFC8_7322),
     },
     Accent {
         name: "pink",
@@ -197,7 +197,8 @@ pub const ACCENTS: [Accent; 6] = [
     Accent {
         name: "graphite",
         dark: hex(0xFF8A_8F98),
-        light: hex(0xFF8A_8F98),
+        // A step darker in light, for 3:1 against the light surface (`#8a8f98` has 2.98:1).
+        light: hex(0xFF85_8A93),
     },
 ];
 
@@ -220,9 +221,9 @@ mod tests {
         assert_eq!(dark.colour(Colour::TintGray).to_string(), "#7d838d");
         // rgba(0, 0, 0, 0.88) -> 224.4 -> e0; 0.55 -> 140.25 -> 8c.
         let light = default_look(Variant::Light);
-        assert_eq!(light.colour(Colour::Ground).to_string(), "#f2f0ec");
-        assert_eq!(light.colour(Colour::Text).to_string(), "#000000e0");
-        assert_eq!(light.colour(Colour::Text4).to_string(), "#0000008c");
+        assert_eq!(light.colour(Colour::Ground).to_string(), "#e6e4df");
+        assert_eq!(light.colour(Colour::Text).to_string(), "#000000e6");
+        assert_eq!(light.colour(Colour::Text4).to_string(), "#00000094");
         assert_eq!(light.colour(Colour::Warn).to_string(), "#a8700a");
         assert_eq!(light.colour(Colour::TintBlue).to_string(), "#4f7fd9");
         assert_eq!(light.radius(), [None; 3]);
