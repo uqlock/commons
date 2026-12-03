@@ -1,4 +1,4 @@
-//! Marketplace indexes (ADR 0037): the list of plugins a marketplace offers, signed by
+//! Marketplace indexes (ADR 0039): the list of plugins a marketplace offers, signed by
 //! the marketplace's key.
 //!
 //! A marketplace is a Git repository whose files are read over HTTPS from a base URL:
