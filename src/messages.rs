@@ -457,7 +457,10 @@ mod tests {
     use super::*;
     use crate::codec::{Decoded, Decoder, EncodeError, Sha256, encode};
     use crate::delivery::{ComponentValue, Delivery};
-    use crate::limits::{MAX_ERROR_DETAIL, MAX_EVENTS};
+    use crate::limits::{
+        MAX_ERROR_DETAIL, MAX_EVENTS, MAX_JSON_DEPTH, MAX_LISTED_TABS, MAX_NAME, MAX_STORAGE_LIST,
+        MAX_URL,
+    };
     use crate::request::{Error, ErrorCode, Method};
     use crate::samples::{self, browser_messages, host_messages, key, text, token};
     use serde::de::DeserializeOwned;
@@ -478,7 +481,13 @@ mod tests {
 
     /// The frame of a message given as JSON, without checks on the sending side.
     fn raw(json: &Value) -> Vec<u8> {
-        let body = serde_json::to_vec(json).unwrap();
+        raw_text(&json.to_string())
+    }
+
+    /// A message frame holding `text` as it is, for JSON `serde_json::Value` cannot hold
+    /// (a duplicate key).
+    fn raw_text(text: &str) -> Vec<u8> {
+        let body = text.as_bytes().to_vec();
         let mut out = (body.len() as u32 + 4).to_le_bytes().to_vec();
         out.extend_from_slice(&[1, 0, 0, 0]);
         out.extend_from_slice(&body);
@@ -946,6 +955,65 @@ mod tests {
         };
         assert!(decode::<BrowserMessage>(&raw(&error(MAX_ERROR_DETAIL))).is_ok());
         assert!(decode::<BrowserMessage>(&raw(&error(MAX_ERROR_DETAIL + 1))).is_err());
+    }
+
+    #[test]
+    fn answers_carrying_values_are_held_to_their_limits() {
+        let reply = |response: serde_json::Value| {
+            json!({"t":"deliver","instance":1,"delivery":{"d":"reply","call":1,
+                "result":{"ok":response}}})
+        };
+        let decodes =
+            |response: serde_json::Value| decode::<BrowserMessage>(&raw(&reply(response))).is_ok();
+        // Stored values are strict JSON like every free-form value.
+        assert!(decodes(json!({"res":"value","value":{"a":[1,null,"x"]}})));
+        assert!(decodes(json!({"res":"value","value":null})));
+        assert!(!decodes(json!({"res":"value"})));
+        let duplicate = r#"{"t":"deliver","instance":1,"delivery":{"d":"reply","call":1,
+            "result":{"ok":{"res":"value","value":{"a":1,"a":2}}}}}"#;
+        assert!(decode::<BrowserMessage>(&raw_text(duplicate)).is_err());
+        let deep = (0..=MAX_JSON_DEPTH).fold(json!(1), |v, _| json!([v]));
+        assert!(!decodes(json!({"res":"value","value":deep})));
+        assert!(!decodes(
+            json!({"res":"config","config":9_007_199_254_740_992u64})
+        ));
+        // Keys: at most one storage list, each a storage key.
+        let keys = |n: usize, key: &str| json!({"res":"keys","keys":vec![key; n],"more":false});
+        assert!(decodes(keys(MAX_STORAGE_LIST as usize, "k")));
+        assert!(!decodes(keys(MAX_STORAGE_LIST as usize + 1, "k")));
+        for bad in ["", "a b", "a\\b", "é", &"k".repeat(129)] {
+            assert!(!decodes(keys(1, bad)), "{bad:?}");
+        }
+        // Tabs: at most the listed limit; a location keeps its field limits.
+        let tab = |url: &str| {
+            json!({"tab":1,"workspace":1,"group":null,"active":true,"pinned":false,
+                "muted":false,"audible":false,"sleeping":false,
+                "location":{"origin":null,"url":url,"title":null}})
+        };
+        let tabs =
+            |n: usize| json!({"res":"tabs","tabs":vec![tab("https://a.example/"); n],"more":true});
+        assert!(decodes(tabs(MAX_LISTED_TABS)));
+        assert!(!decodes(tabs(MAX_LISTED_TABS + 1)));
+        let long = format!("https://a.example/{}", "p".repeat(MAX_URL));
+        assert!(!decodes(json!({"res":"tab","tab":tab(&long)})));
+        let without_location = {
+            let mut t = tab("https://a.example/");
+            t.as_object_mut().unwrap().remove("location");
+            t
+        };
+        assert!(!decodes(json!({"res":"tab","tab":without_location})));
+        // Usage counts are 53-bit integers; ids are u32.
+        assert!(!decodes(
+            json!({"res":"usage","bytes":-1,"keys":0,"quota_bytes":1,"max_keys":1})
+        ));
+        assert!(!decodes(json!({"res":"created","id":4_294_967_296u64})));
+        assert!(!decodes(json!({"res":"opened","tab":"7"})));
+        let names = |n: usize| {
+            json!({"res":"workspaces","workspaces":[{"workspace":1,"name":"n".repeat(n),
+                "icon":"home","color":"blue","active":false}]})
+        };
+        assert!(decodes(names(MAX_NAME)));
+        assert!(!decodes(names(MAX_NAME + 1)));
     }
 
     #[test]

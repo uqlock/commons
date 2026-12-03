@@ -27,8 +27,14 @@ pub mod request;
 pub mod text;
 pub mod url;
 
-#[cfg(test)]
-mod samples;
+/// One value of every variant, for the tests of this crate and of the crates that
+/// handle the protocol's messages (the browser's broker and supervisor).
+#[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test values built from literals that are known to be valid"
+)]
+pub mod samples;
 
 /// A tab, as the browser's tab list numbers them.
 pub type TabId = u32;

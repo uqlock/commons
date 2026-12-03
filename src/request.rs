@@ -7,14 +7,15 @@
 //! browser's state (grants, rates, whether a gesture token is fresh, whether a tab or
 //! modal exists, whether an agent session is active) is the browser's to check later.
 
-use crate::events::EventKind;
+use crate::events::{EventKind, Location};
 use crate::json::{Json, opt_u53, u53};
 use crate::limits::{
     MAX_BADGE, MAX_ERROR_DETAIL, MAX_HEADER_NAME, MAX_HEADER_VALUE, MAX_HISTORY_ROWS,
-    MAX_HISTORY_TEXT, MAX_MENU_ITEMS, MAX_MENU_TITLE, MAX_NAME, MAX_NOTIFY_ACTION_TITLE,
-    MAX_NOTIFY_ACTIONS, MAX_NOTIFY_TEXT, MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS,
-    MAX_RESPONSE_HEADERS, MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL,
-    MAX_SUGGESTION_TITLE, MAX_SUGGESTIONS, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
+    MAX_HISTORY_TEXT, MAX_ICON_NAME, MAX_LISTED_GROUPS, MAX_LISTED_TABS, MAX_LISTED_WORKSPACES,
+    MAX_MENU_ITEMS, MAX_MENU_TITLE, MAX_NAME, MAX_NOTIFY_ACTION_TITLE, MAX_NOTIFY_ACTIONS,
+    MAX_NOTIFY_TEXT, MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_RESPONSE_HEADERS,
+    MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL, MAX_SUGGESTION_TITLE,
+    MAX_SUGGESTIONS, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
 };
 use crate::names::{CapabilityName, IconName, InstanceKey, Key, StorageKey, Token, WidgetId};
 use crate::text::{List, Text, is_plain};
@@ -149,10 +150,15 @@ pub enum PluginRequest {
         #[cfg_attr(any(test, feature = "ts"), ts(optional))]
         actions: Option<List<NotifyAction, MAX_NOTIFY_ACTIONS>>,
     },
+    /// Tabs in order, of one workspace or all; starting after tab `after` when the last
+    /// answer said there were `more`.
     TabsList {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(any(test, feature = "ts"), ts(optional))]
         workspace: Option<WorkspaceId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+        after: Option<TabId>,
     },
     TabGet {
         tab: TabId,
@@ -813,8 +819,8 @@ impl CallResult {
     }
 }
 
-/// A successful answer. Only the answers the documents define exist so far; the others
-/// come with the requests' implementations.
+/// A successful answer: each request gets the one its documentation names
+/// (host-api, section 3; ipc, section 10.1); requests with nothing to return get `done`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
 #[serde(tag = "res", rename_all = "snake_case", deny_unknown_fields)]
@@ -827,6 +833,47 @@ pub enum Response {
         status: u16,
         headers: List<Header, MAX_RESPONSE_HEADERS>,
     },
+    /// A stored value (`storage_get`). A key that holds nothing is answered with 404,
+    /// since `null` is a value a plugin may store.
+    Value { value: Json },
+    /// The plugin's configuration values (`config_get`), as `start` carries them.
+    Config { config: Json },
+    /// Stored keys in order (`storage_list`); `more` when keys after the last one match.
+    Keys {
+        keys: List<StorageKey, { MAX_STORAGE_LIST as usize }>,
+        more: bool,
+    },
+    /// The store's size and limits (`storage_usage`), in serialized bytes.
+    Usage {
+        #[serde(with = "u53")]
+        #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+        bytes: u64,
+        keys: u32,
+        #[serde(with = "u53")]
+        #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+        quota_bytes: u64,
+        max_keys: u32,
+    },
+    /// Tabs in order (`tabs_list`); `more` when the answer stopped before the last tab
+    /// to fit one message: ask again with `after` set to the last tab listed.
+    Tabs {
+        tabs: List<TabInfo, MAX_LISTED_TABS>,
+        more: bool,
+    },
+    /// One tab (`tab_get`).
+    Tab { tab: TabInfo },
+    /// The tab `tab_open` opened.
+    Opened { tab: TabId },
+    /// Workspaces in order (`workspaces_list`).
+    Workspaces {
+        workspaces: List<WorkspaceInfo, MAX_LISTED_WORKSPACES>,
+    },
+    /// Groups (`groups_list`).
+    Groups {
+        groups: List<GroupInfo, MAX_LISTED_GROUPS>,
+    },
+    /// The id of what `workspace_create` or `group_create` made.
+    Created { id: u32 },
 }
 
 kinds! {
@@ -834,6 +881,16 @@ kinds! {
     ResponseKind {
         Done = "done",
         NetResponse = "net_response",
+        Value = "value",
+        Config = "config",
+        Keys = "keys",
+        Usage = "usage",
+        Tabs = "tabs",
+        Tab = "tab",
+        Opened = "opened",
+        Workspaces = "workspaces",
+        Groups = "groups",
+        Created = "created",
     }
 }
 
@@ -842,8 +899,62 @@ impl Response {
         match self {
             Response::Done {} => ResponseKind::Done,
             Response::NetResponse { .. } => ResponseKind::NetResponse,
+            Response::Value { .. } => ResponseKind::Value,
+            Response::Config { .. } => ResponseKind::Config,
+            Response::Keys { .. } => ResponseKind::Keys,
+            Response::Usage { .. } => ResponseKind::Usage,
+            Response::Tabs { .. } => ResponseKind::Tabs,
+            Response::Tab { .. } => ResponseKind::Tab,
+            Response::Opened { .. } => ResponseKind::Opened,
+            Response::Workspaces { .. } => ResponseKind::Workspaces,
+            Response::Groups { .. } => ResponseKind::Groups,
+            Response::Created { .. } => ResponseKind::Created,
         }
     }
+}
+
+/// A tab as `tabs_list` and `tab_get` give it. `tabs.read` gives every field but
+/// `location`, whose fields need `tabs.origins` or `tabs.urls` and are redacted like
+/// events' ([`Location`]). Private tabs are never listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(deny_unknown_fields)]
+pub struct TabInfo {
+    pub tab: TabId,
+    pub workspace: WorkspaceId,
+    pub group: Option<GroupId>,
+    pub active: bool,
+    pub pinned: bool,
+    pub muted: bool,
+    pub audible: bool,
+    /// Frozen or discarded by the tab governor.
+    pub sleeping: bool,
+    pub location: Location,
+}
+
+/// A workspace as `workspaces_list` gives it; `icon` and `color` are names of the
+/// browser's sets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceInfo {
+    pub workspace: WorkspaceId,
+    pub name: Text<MAX_NAME>,
+    pub icon: Text<MAX_ICON_NAME>,
+    pub color: Text<MAX_ICON_NAME>,
+    pub active: bool,
+}
+
+/// A tab group as `groups_list` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(deny_unknown_fields)]
+pub struct GroupInfo {
+    pub group: GroupId,
+    pub workspace: WorkspaceId,
+    pub name: Text<MAX_NAME>,
+    pub color: Text<MAX_ICON_NAME>,
+    pub collapsed: bool,
 }
 
 /// A failed call: a code and a detail that never contains data the plugin may not see

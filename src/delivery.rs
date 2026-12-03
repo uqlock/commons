@@ -389,4 +389,7 @@ pub enum WakeReason {
     Data,
     /// The start of an agent session.
     Automation,
+    /// A placed copy of one of its logic widgets has no tree yet: the browser keeps no
+    /// tree across restarts, so the plugin renders it (`start.widgets` lists it).
+    Widget,
 }
