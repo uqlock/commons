@@ -191,9 +191,15 @@ pub fn parse(bytes: &[u8]) -> Result<Index, IndexError> {
     check(raw)
 }
 
+/// Checks a marketplace's name as an index states it: plain text of 1 to [`MAX_NAME`]
+/// characters, by the manifest's rules.
+pub fn check_name(name: &str) -> Result<(), IndexError> {
+    check_plain(name, 1, MAX_NAME).map_err(|e| error(format!("the index's name {e}")))
+}
+
 fn check(raw: raw::Index) -> Result<Index, IndexError> {
     let field = |name: &str, why: String| error(format!("the index's {name} {why}"));
-    check_plain(&raw.name, 1, MAX_NAME).map_err(|e| field("name", e))?;
+    check_name(&raw.name)?;
     let key = PublicKey::from_hex(&raw.key).map_err(|e| field("key", e.to_string()))?;
     if raw.serial == 0 || raw.serial > MAX_SERIAL {
         return Err(field("serial", format!("is not 1 to {MAX_SERIAL}")));
