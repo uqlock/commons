@@ -9,6 +9,7 @@
 
 pub mod container;
 mod host;
+pub mod index;
 pub mod key;
 pub mod keyfile;
 pub mod manifest;
