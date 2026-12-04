@@ -111,6 +111,8 @@ pub enum Setting {
     Gestures,
     AddressBar,
     SidebarSide,
+    /// Whether the new tab row is above the tabs or after the last one.
+    NewTabPosition,
     /// The list of custom search engines (added, edited or removed).
     SearchEngines,
     RemoteSuggestions,

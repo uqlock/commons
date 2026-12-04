@@ -4,4 +4,4 @@
  * A preference that changed (`settings.changed`). Values are not included: the
  * download folder is a file system path, which no receiver may see.
  */
-export type Setting = "theme" | "follow_system_theme" | "search_engine" | "ad_blocking" | "download_dir" | "memory_budget" | "shortcuts" | "gestures" | "address_bar" | "sidebar_side" | "search_engines" | "remote_suggestions" | "filter_lists" | "privacy" | "appearance" | "chromium";
+export type Setting = "theme" | "follow_system_theme" | "search_engine" | "ad_blocking" | "download_dir" | "memory_budget" | "shortcuts" | "gestures" | "address_bar" | "sidebar_side" | "search_engines" | "remote_suggestions" | "filter_lists" | "privacy" | "appearance" | "chromium" | "new_tab_position";
