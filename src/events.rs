@@ -121,6 +121,8 @@ pub enum Setting {
     Privacy,
     /// Accent colour, density, corners, glass or the address's tints.
     Appearance,
+    /// An option of Settings, Chromium (a Chromium feature or preference).
+    Chromium,
 }
 
 /// Where a tab is or navigated to. Each field needs more than the event's base
