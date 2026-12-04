@@ -119,7 +119,7 @@ pub enum Setting {
     FilterLists,
     /// Privacy signals, cookies, tracking parameters and background connections.
     Privacy,
-    /// Accent colour, density, corners or glass.
+    /// Accent colour, density, corners, glass or the address's tints.
     Appearance,
 }
 
