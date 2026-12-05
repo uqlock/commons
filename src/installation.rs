@@ -127,12 +127,12 @@ pub fn parse_state(bytes: &[u8]) -> Result<State, String> {
     serde_json::from_slice(bytes).map_err(|e| format!("the updater's state is not valid: {e}"))
 }
 
-/// The state file's contents.
-pub fn state_bytes(state: &State) -> Vec<u8> {
-    // Every field is a string, a number or a list of them.
-    let mut out = serde_json::to_vec_pretty(state).unwrap_or_default();
+/// The state file's contents; an error if it cannot be serialized.
+pub fn state_bytes(state: &State) -> Result<Vec<u8>, String> {
+    let mut out = serde_json::to_vec_pretty(state)
+        .map_err(|e| format!("cannot serialize the updater's state: {e}"))?;
     out.push(b'\n');
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -182,7 +182,7 @@ mod tests {
             error: None,
             newest: Some("1.2.4".into()),
         };
-        assert_eq!(parse_state(&state_bytes(&state)), Ok(state));
+        assert_eq!(parse_state(&state_bytes(&state).unwrap()), Ok(state));
         assert!(parse_state(br#"{"version":"1","installed":1,"seen":null,"delegation":0,"checked":null,"error":null,"newest":null,"extra":1}"#).is_err());
         assert!(parse_state(&vec![b' '; MAX_FILE + 1]).is_err());
     }
