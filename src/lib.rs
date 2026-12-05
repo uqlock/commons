@@ -7,8 +7,9 @@
 //! CEF or on the browser. Where a check needs one of the browser's catalogs, the caller
 //! passes it in ([`manifest::Vocabulary`]).
 //!
-//! The same signing rules also cover one file that is not a plugin's: the manifest of
-//! reviewed uBlock Origin versions whose scriptlets the browser accepts ([`resources`]).
+//! The same signing rules also cover two files that are not plugins': the manifest of
+//! reviewed uBlock Origin versions whose scriptlets the browser accepts ([`resources`]),
+//! and the manifest of the browser's own releases ([`releases`]).
 
 pub mod container;
 mod host;
@@ -18,6 +19,7 @@ pub mod keyfile;
 pub mod manifest;
 pub mod names;
 pub mod path;
+pub mod releases;
 pub mod resources;
 pub mod rotation;
 mod text;

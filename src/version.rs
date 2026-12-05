@@ -121,6 +121,11 @@ impl Version {
             pre: identifiers,
         })
     }
+
+    /// Whether the version has a pre-release part (`1.2.3-rc.1`).
+    pub fn is_pre_release(&self) -> bool {
+        !self.pre.is_empty()
+    }
 }
 
 impl Ord for Version {
