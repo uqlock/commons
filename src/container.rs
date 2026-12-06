@@ -32,7 +32,7 @@
 
 use crate::key::{KeyError, PUBLIC_KEY_LEN, PublicKey, SIGNATURE_LEN, SigningKey};
 use crate::manifest::Manifest;
-use crate::path::{MAX_PATH, extension};
+use crate::path::{MAX_PATH, PackagePath, extension};
 use crate::rotation::{Rotation, RotationError};
 use crate::text::quote;
 use sha2::{Digest, Sha256};
@@ -440,13 +440,26 @@ impl<'a> Package<'a> {
             )));
         }
         let module = manifest.logic.as_ref().map(|logic| logic.module.as_str());
-        if let Some(entry) = self
-            .entries
+        let page_scripts: Vec<&str> = manifest
+            .contributes
+            .content_scripts
             .iter()
-            .find(|entry| is_module(entry.path) && Some(entry.path) != module)
-        {
+            .flat_map(|c| &c.js)
+            .map(PackagePath::as_str)
+            .collect();
+        if let Some(script) = page_scripts.iter().find(|p| Some(**p) == module) {
             return Err(ContainerError::Contents(format!(
-                "{} is not the module the manifest's logic names",
+                "{} is both the logic module and a content script",
+                quote(script)
+            )));
+        }
+        if let Some(entry) = self.entries.iter().find(|entry| {
+            is_module(entry.path)
+                && Some(entry.path) != module
+                && !page_scripts.contains(&entry.path)
+        }) {
+            return Err(ContainerError::Contents(format!(
+                "{} is not the module the manifest's logic names nor a content script",
                 quote(entry.path)
             )));
         }
@@ -463,8 +476,9 @@ impl<'a> Package<'a> {
     }
 }
 
-/// Whether `path` is a logic module (`.wasm`, or `.js` from the JavaScript SDK). Page
-/// scripts, which would be `.js` files too (ADR 0035), are not part of the format yet.
+/// Whether `path` is code: a logic module (`.wasm`, or `.js` from the JavaScript SDK) or
+/// a content script (`.js`, ADR 0035). Each must be named by the manifest for what it
+/// is, so no file runs in a role the install card did not show.
 fn is_module(path: &str) -> bool {
     path.ends_with(".wasm") || path.ends_with(".js")
 }
