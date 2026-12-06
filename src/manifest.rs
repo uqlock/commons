@@ -69,6 +69,10 @@ pub const MAX_DATA_SOURCES: usize = 8;
 pub const MAX_THEMES: usize = 8;
 /// Most context menu entries.
 pub const MAX_MENUS: usize = 64;
+/// Most filter lists in `contributes.filter_lists`.
+pub const MAX_FILTER_LISTS: usize = 8;
+/// Most request rule files in `contributes.rule_resources`.
+pub const MAX_RULE_RESOURCES: usize = 8;
 /// Most hotkey suggestions.
 pub const MAX_HOTKEYS: usize = 64;
 /// Longest `when` predicate, in bytes (the predicate grammar's own limit).
@@ -91,8 +95,12 @@ pub const MENU_FIELDS: &[&str] = &[
     "image.url",
 ];
 
-/// The capability whose sites `scopes` lists.
+/// The capabilities whose sites `scopes` lists, each under its own name.
 const AUTOMATION: &str = "automation";
+const PAGE_RULES: &str = "page.rules";
+const PAGE_REDIRECT: &str = "page.redirect";
+/// The capability filter lists need.
+const SHIELD_LISTS: &str = "shield.lists";
 /// Prefix of capabilities that allow HTTPS to one host.
 const NET_PREFIX: &str = "net:";
 /// The capability for hosts the user enters in the plugin's settings. It is in the
@@ -188,6 +196,12 @@ pub struct Manifest {
     pub optional: Vec<Capability>,
     /// The sites `automation` may run on; present exactly when `automation` is listed.
     pub automation_sites: Option<Sites>,
+    /// The sites whose pages the plugin's request rules apply on; present exactly when
+    /// `page.rules` is listed.
+    pub rules_sites: Option<Sites>,
+    /// The sites whose pages its rules may redirect to another site from; present
+    /// exactly when `page.redirect` is listed, and never every site.
+    pub redirect_sites: Option<Sites>,
     /// Where the plugin's store is kept.
     pub storage: Storage,
     /// The event kinds the plugin subscribes to.
@@ -219,6 +233,8 @@ impl Manifest {
         );
         files.extend(contributes.settings.iter().map(|settings| &settings.schema));
         files.extend(contributes.themes.iter().map(|theme| &theme.file));
+        files.extend(contributes.filter_lists.iter().map(|list| &list.file));
+        files.extend(contributes.rule_resources.iter().map(|rules| &rules.file));
         let mut seen = HashSet::new();
         files.retain(|path| seen.insert(*path));
         files
@@ -241,6 +257,8 @@ impl Manifest {
             && c.menus.is_empty()
             && c.hotkeys.is_empty()
             && c.settings.is_none()
+            && c.filter_lists.is_empty()
+            && c.rule_resources.is_empty()
     }
 }
 
@@ -346,6 +364,24 @@ pub struct Contributions {
     /// Themes (`theme.json` files, ADR 0029), checked by the theme parser when the
     /// package is installed.
     pub themes: Vec<FileContribution>,
+    /// Filter lists (`.txt`, Adblock syntax) the user may turn on, each off until then.
+    pub filter_lists: Vec<ListContribution>,
+    /// Request rule files (`.json`, ADR 0035), each on or off as `enabled` says until
+    /// the user switches it.
+    pub rule_resources: Vec<ListContribution>,
+}
+
+/// A filter list or a request rule file the user switches on and off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListContribution {
+    /// `[a-z0-9_-]`, 1 to [`MAX_CONTRIBUTION_ID`] bytes, unique in its list.
+    pub id: String,
+    /// Plain text, 1 to [`MAX_TITLE`] characters, shown beside its switch.
+    pub title: String,
+    /// The file in the package.
+    pub file: PackagePath,
+    /// Whether it is on before the user switches it; filter lists are always off.
+    pub enabled: bool,
 }
 
 /// A command menus, hotkeys and controls can run.
@@ -485,6 +521,10 @@ mod raw {
     pub struct Scopes {
         #[serde(default, deserialize_with = "present")]
         pub automation: Option<SiteScope>,
+        #[serde(default, rename = "page.rules", deserialize_with = "present")]
+        pub page_rules: Option<SiteScope>,
+        #[serde(default, rename = "page.redirect", deserialize_with = "present")]
+        pub page_redirect: Option<SiteScope>,
     }
 
     #[derive(Deserialize)]
@@ -533,6 +573,27 @@ mod raw {
         pub settings: Option<Settings>,
         #[serde(default)]
         pub themes: Vec<FileRef>,
+        #[serde(default)]
+        pub filter_lists: Vec<ListRef>,
+        #[serde(default)]
+        pub rule_resources: Vec<RulesRef>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ListRef {
+        pub id: String,
+        pub title: String,
+        pub file: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct RulesRef {
+        pub id: String,
+        pub title: String,
+        pub file: String,
+        pub enabled: bool,
     }
 
     #[derive(Deserialize)]
@@ -646,6 +707,8 @@ const LIST_FIELDS: &[&str] = &[
     "hotkeys",
     "themes",
     "receives",
+    "filter_lists",
+    "rule_resources",
 ];
 
 /// Refuses arrays anywhere but as the value of one of [`LIST_FIELDS`], and arrays
@@ -852,9 +915,64 @@ impl Checker<'_> {
             }
             None => None,
         };
+        let rules_sites = scope(
+            PAGE_RULES,
+            raw.scopes.page_rules.as_ref(),
+            listed(PAGE_RULES),
+        )?;
+        let redirect_sites = scope(
+            PAGE_REDIRECT,
+            raw.scopes.page_redirect.as_ref(),
+            listed(PAGE_REDIRECT),
+        )?;
+        if redirect_sites == Some(Sites::All) {
+            return Err(ManifestError::new(
+                "scopes.page.redirect.sites",
+                "lists \"*\": redirects to another site are allowed only from listed sites",
+            ));
+        }
+        if listed(PAGE_REDIRECT) && !listed(PAGE_RULES) {
+            return Err(ManifestError::new(
+                "capabilities",
+                "list page.redirect without page.rules: redirects are request rules",
+            ));
+        }
         let events = self.events(&raw.events, logic.is_some())?;
         let replaces = self.replaces(&raw.replaces, logic.is_some())?;
         let contributes = self.contributions(&raw.contributes)?;
+        for (field, present, capability) in [
+            (
+                "contributes.filter_lists",
+                !contributes.filter_lists.is_empty(),
+                SHIELD_LISTS,
+            ),
+            (
+                "contributes.rule_resources",
+                !contributes.rule_resources.is_empty(),
+                PAGE_RULES,
+            ),
+        ] {
+            if present && !listed(capability) {
+                return Err(ManifestError::new(
+                    field,
+                    format!("is set, but {capability} is not among the capabilities"),
+                ));
+            }
+            if !present && listed(capability) {
+                return Err(ManifestError::new(
+                    field,
+                    format!("is empty, but {capability} is among the capabilities"),
+                ));
+            }
+            // Their switches and grants are kept with the plugins the hosts run.
+            if present && logic.is_none() {
+                return Err(ManifestError::new(
+                    field,
+                    "is set, but the plugin has no logic: lists and rules need a logic \
+                     module in this version",
+                ));
+            }
+        }
         let storage = self.storage(raw.storage.as_ref(), &required, &optional, &contributes)?;
         let release_url = match raw.update {
             Some(update) => {
@@ -882,6 +1000,8 @@ impl Checker<'_> {
             required,
             optional,
             automation_sites,
+            rules_sites,
+            redirect_sites,
             storage,
             events,
             replaces,
@@ -1095,6 +1215,57 @@ impl Checker<'_> {
         let data_sources = file_contributions("data_sources", &raw.data_sources, MAX_DATA_SOURCES)?;
         let themes = file_contributions("themes", &raw.themes, MAX_THEMES)?;
 
+        let mut list_contributions = |list: &str,
+                                      raw: &[(&str, &str, &str, bool)],
+                                      kind: FileKind,
+                                      max: usize|
+         -> Result<Vec<ListContribution>, ManifestError> {
+            at_most(&format!("contributes.{list}"), raw, max)?;
+            let mut ids = HashSet::new();
+            let mut out = Vec::new();
+            for (i, (id, title, file, enabled)) in raw.iter().enumerate() {
+                let field = format!("contributes.{list}[{i}]");
+                at(&format!("{field}.id"), check_contribution_id(id))?;
+                if !ids.insert(*id) {
+                    return Err(ManifestError::new(
+                        format!("{field}.id"),
+                        "is used by another entry of the list",
+                    ));
+                }
+                at(&format!("{field}.title"), check_plain(title, 1, MAX_TITLE))?;
+                let file = at(&format!("{field}.file"), PackagePath::parse(file, kind))?;
+                if kind == FileKind::Json {
+                    claim_json(&format!("{field}.file"), &file)?;
+                } else if out.iter().any(|l: &ListContribution| l.file == file) {
+                    return Err(ManifestError::new(
+                        format!("{field}.file"),
+                        "names a file another entry of the list already names",
+                    ));
+                }
+                out.push(ListContribution {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    file,
+                    enabled: *enabled,
+                });
+            }
+            Ok(out)
+        };
+        let lists: Vec<_> = raw
+            .filter_lists
+            .iter()
+            .map(|l| (l.id.as_str(), l.title.as_str(), l.file.as_str(), false))
+            .collect();
+        let filter_lists =
+            list_contributions("filter_lists", &lists, FileKind::Txt, MAX_FILTER_LISTS)?;
+        let rules: Vec<_> = raw
+            .rule_resources
+            .iter()
+            .map(|r| (r.id.as_str(), r.title.as_str(), r.file.as_str(), r.enabled))
+            .collect();
+        let rule_resources =
+            list_contributions("rule_resources", &rules, FileKind::Json, MAX_RULE_RESOURCES)?;
+
         at_most("contributes.menus", &raw.menus, MAX_MENUS)?;
         let mut menus = Vec::new();
         let mut entries = HashSet::new();
@@ -1242,6 +1413,8 @@ impl Checker<'_> {
             hotkeys,
             settings,
             themes,
+            filter_lists,
+            rule_resources,
         })
     }
 
@@ -1293,6 +1466,28 @@ impl Checker<'_> {
             ));
         }
         Ok(Storage { mode, quota_mib })
+    }
+}
+
+/// The sites of `capability`'s scope (`scopes.<capability>`), which must be there
+/// exactly when the capability is `listed`.
+fn scope(
+    capability: &str,
+    raw: Option<&raw::SiteScope>,
+    listed: bool,
+) -> Result<Option<Sites>, ManifestError> {
+    let field = format!("scopes.{capability}");
+    match raw {
+        Some(_) if !listed => Err(ManifestError::new(
+            field,
+            format!("is set, but {capability} is not among the capabilities"),
+        )),
+        Some(scope) => Ok(Some(sites(&format!("{field}.sites"), &scope.sites)?)),
+        None if listed => Err(ManifestError::new(
+            field,
+            format!("is missing: the {capability} capability needs the sites it applies on"),
+        )),
+        None => Ok(None),
     }
 }
 

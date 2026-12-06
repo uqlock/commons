@@ -17,11 +17,14 @@ const CAPABILITIES: &[&str] = &[
     "workspaces.write",
     "net:user",
     "omnibox.keyword",
+    "shield.lists",
+    "page.rules",
     "tabs.origins",
     "tabs.urls",
     "history.read",
     "downloads.read",
     "shield.read",
+    "page.redirect",
     "page.read",
     "clipboard.read",
     "automation",
@@ -36,6 +39,7 @@ const REVEALING: &[&str] = &[
     "history.read",
     "downloads.read",
     "shield.read",
+    "page.redirect",
     "page.read",
     "clipboard.read",
     "automation",
@@ -1013,17 +1017,45 @@ fn with_capabilities(required: Value, optional: Value) -> Value {
     )
 }
 
+/// `manifest`, which lists capability `name`, with what that capability needs to be
+/// listed: the scope of `automation`, and the logic, scope and contributions of filter
+/// lists and request rules (`page.redirect` also lists `page.rules`, as optional).
+fn with_needs(manifest: Value, name: &str) -> Value {
+    let mut manifest = manifest;
+    match name {
+        AUTOMATION => manifest["scopes"] = json!({ "automation": { "sites": ["*"] } }),
+        "shield.lists" => {
+            manifest["logic"] = json!({ "module": "l.wasm" });
+            manifest["contributes"] =
+                json!({ "filter_lists": [{ "id": "a", "title": "A", "file": "a.txt" }] });
+        }
+        "page.rules" | "page.redirect" => {
+            manifest["logic"] = json!({ "module": "l.wasm" });
+            manifest["contributes"] = json!({
+                "rule_resources": [{ "id": "r", "title": "R", "file": "r.json", "enabled": true }]
+            });
+            manifest["scopes"] = json!({ "page.rules": { "sites": ["*"] } });
+            if name == "page.redirect" {
+                manifest["scopes"]["page.redirect"] = json!({ "sites": ["a.example"] });
+                let optional = &mut manifest["capabilities"]["optional"];
+                if optional.is_null() {
+                    *optional = json!([]);
+                }
+                optional
+                    .as_array_mut()
+                    .expect("optional capabilities are a list")
+                    .push(json!("page.rules"));
+            }
+        }
+        _ => {}
+    }
+    manifest
+}
+
 #[test]
 fn every_catalog_capability_is_accepted() {
     for &name in CAPABILITIES {
-        let mut manifest = with_capabilities(json!([name]), json!([]));
-        if name == AUTOMATION {
-            manifest = with(
-                &manifest,
-                "/scopes",
-                json!({ "automation": { "sites": ["*"] } }),
-            );
-        }
+        let manifest = with_needs(with_capabilities(json!([name]), json!([])), name);
         let parsed = check(&manifest).unwrap();
         assert_eq!(parsed.required, [Capability::Named(name.to_string())]);
     }
@@ -1216,6 +1248,166 @@ fn automation_and_its_scope_come_together() {
     refused_at(check(&scope_without), "scopes.automation");
 }
 
+/// A plugin with logic and request rules, with `capabilities` required and `scopes`.
+fn with_rules(capabilities: Value, scopes: Value) -> Value {
+    let mut manifest = Kind::RuleResources.valid();
+    manifest["capabilities"] = json!({ "required": capabilities });
+    manifest["scopes"] = scopes;
+    manifest
+}
+
+#[test]
+fn request_rules_and_redirects_come_with_their_scopes() {
+    let rules = check(&with_rules(
+        json!(["page.rules"]),
+        json!({ "page.rules": { "sites": ["news.example", "*.shop.example"] } }),
+    ))
+    .unwrap();
+    assert_eq!(
+        rules.rules_sites,
+        Some(Sites::Listed(vec![
+            Site::Host("news.example".to_string()),
+            Site::Under("shop.example".to_string()),
+        ]))
+    );
+    assert_eq!(rules.redirect_sites, None);
+    refused_at(
+        check(&with_rules(json!(["page.rules"]), json!({}))),
+        "scopes.page.rules",
+    );
+    let redirect = check(&with_rules(
+        json!(["page.rules", "page.redirect", "net:links.example"]),
+        json!({
+            "page.rules": { "sites": ["*"] },
+            "page.redirect": { "sites": ["video.example"] }
+        }),
+    ))
+    .unwrap();
+    assert_eq!(redirect.rules_sites, Some(Sites::All));
+    assert_eq!(
+        redirect.redirect_sites,
+        Some(Sites::Listed(vec![Site::Host("video.example".to_string())]))
+    );
+    // Redirects that tell another host where the user is never apply on every site.
+    refused_at(
+        check(&with_rules(
+            json!(["page.rules", "page.redirect"]),
+            json!({ "page.rules": { "sites": ["*"] }, "page.redirect": { "sites": ["*"] } }),
+        )),
+        "scopes.page.redirect.sites",
+    );
+    refused_at(
+        check(&with_rules(
+            json!(["page.rules", "page.redirect"]),
+            json!({ "page.rules": { "sites": ["*"] } }),
+        )),
+        "scopes.page.redirect",
+    );
+    refused_at(
+        check(&with_rules(
+            json!(["page.rules"]),
+            json!({ "page.rules": { "sites": ["*"] }, "page.redirect": { "sites": ["a.example"] } }),
+        )),
+        "scopes.page.redirect",
+    );
+    refused_at(
+        check(&with_rules(
+            json!(["page.rules"]),
+            json!({ "page.rules": { "sites": ["Shop.example"] } }),
+        )),
+        "scopes.page.rules.sites[0]",
+    );
+    // A scope without its capability is refused, wherever the plugin stands otherwise.
+    refused_at(
+        check(&with(
+            &minimal(),
+            "/scopes",
+            json!({ "page.rules": { "sites": ["*"] } }),
+        )),
+        "scopes.page.rules",
+    );
+}
+
+#[test]
+fn a_redirect_capability_needs_the_rules_capability() {
+    let mut manifest = with_rules(
+        json!(["page.redirect"]),
+        json!({ "page.redirect": { "sites": ["a.example"] } }),
+    );
+    manifest["contributes"] = json!({});
+    refused_at(check(&manifest), "capabilities");
+}
+
+#[test]
+fn lists_and_rules_need_their_capability_and_logic() {
+    for kind in [Kind::FilterLists, Kind::RuleResources] {
+        let field = format!("contributes.{}", kind.field());
+        let valid = kind.valid();
+        let mut without_capability = valid.clone();
+        without_capability["capabilities"] = json!({ "required": ["notify"] });
+        if kind == Kind::RuleResources {
+            without_capability.as_object_mut().unwrap().remove("scopes");
+        }
+        refused_at(check(&without_capability), &field);
+        let mut without_contribution = valid.clone();
+        without_contribution["contributes"] = json!({});
+        refused_at(check(&without_contribution), &field);
+        let mut without_logic = valid.clone();
+        without_logic.as_object_mut().unwrap().remove("logic");
+        refused_at(check(&without_logic), &field);
+    }
+}
+
+#[test]
+fn filter_lists_start_off_and_rule_files_as_declared() {
+    let lists = check(&Kind::FilterLists.valid()).unwrap();
+    assert!(!lists.contributes.filter_lists[0].enabled);
+    // `enabled` belongs to rule files; a filter list that declares it is refused.
+    refused_at(
+        check(&with(
+            &Kind::FilterLists.valid(),
+            "/contributes/filter_lists/0/enabled",
+            json!(true),
+        )),
+        "",
+    );
+    for enabled in [true, false] {
+        let rules = check(&with(
+            &Kind::RuleResources.valid(),
+            "/contributes/rule_resources/0/enabled",
+            json!(enabled),
+        ))
+        .unwrap();
+        assert_eq!(rules.contributes.rule_resources[0].enabled, enabled);
+    }
+    refused_at(
+        check(&with(
+            &Kind::RuleResources.valid(),
+            "/contributes/rule_resources/0/enabled",
+            json!("yes"),
+        )),
+        "",
+    );
+}
+
+#[test]
+fn lists_and_rule_files_are_among_the_files_and_not_theme_only() {
+    for kind in [Kind::FilterLists, Kind::RuleResources] {
+        let manifest = check(&kind.valid()).unwrap();
+        let files: Vec<&str> = manifest.files().iter().map(|f| f.as_str()).collect();
+        let expected = match kind {
+            Kind::FilterLists => "ads.txt",
+            _ => "r.json",
+        };
+        assert!(files.contains(&expected), "{kind:?}: {files:?}");
+        assert!(!manifest.is_theme_only());
+    }
+    // A rule file is JSON, and a JSON file has one type across contributions.
+    let mut shared = Kind::RuleResources.valid();
+    shared["contributes"]["themes"] = json!([{ "id": "t", "file": "r.json" }]);
+    refused_at(check(&shared), "contributes.rule_resources[0].file");
+}
+
 #[test]
 fn all_sites_is_a_star_alone() {
     assert_eq!(
@@ -1295,13 +1487,7 @@ fn local_storage_is_refused_with_any_capability_that_reveals_browsing_data() {
                 "/capabilities",
                 json!({ list: [name] }),
             );
-            if name == AUTOMATION {
-                manifest = with(
-                    &manifest,
-                    "/scopes",
-                    json!({ "automation": { "sites": ["*"] } }),
-                );
-            }
+            manifest = with_needs(manifest, name);
             refused_at(check(&manifest), "storage.mode");
             let sealed = with(&manifest, "/storage/mode", json!("sealed"));
             assert!(check(&sealed).is_ok(), "{name}");
@@ -1313,6 +1499,7 @@ fn local_storage_is_refused_with_any_capability_that_reveals_browsing_data() {
             "/capabilities",
             json!({ "required": [name, "net:api.example.org"] }),
         );
+        let manifest = with_needs(manifest, name);
         assert!(check(&manifest).is_ok(), "{name}");
     }
 }
@@ -1512,10 +1699,12 @@ enum Kind {
     Hotkeys,
     Settings,
     Themes,
+    FilterLists,
+    RuleResources,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] = [
+    const ALL: [Kind; 9] = [
         Kind::Commands,
         Kind::Widgets,
         Kind::DataSources,
@@ -1523,6 +1712,8 @@ impl Kind {
         Kind::Hotkeys,
         Kind::Settings,
         Kind::Themes,
+        Kind::FilterLists,
+        Kind::RuleResources,
     ];
 
     /// How many contributions of this kind a parsed manifest holds. The destructuring
@@ -1537,6 +1728,8 @@ impl Kind {
             hotkeys,
             settings,
             themes,
+            filter_lists,
+            rule_resources,
         } = contributes;
         match self {
             Kind::Commands => commands.len(),
@@ -1546,6 +1739,8 @@ impl Kind {
             Kind::Hotkeys => hotkeys.len(),
             Kind::Settings => usize::from(settings.is_some()),
             Kind::Themes => themes.len(),
+            Kind::FilterLists => filter_lists.len(),
+            Kind::RuleResources => rule_resources.len(),
         }
     }
 
@@ -1559,7 +1754,28 @@ impl Kind {
             Kind::Hotkeys => "hotkeys",
             Kind::Settings => "settings",
             Kind::Themes => "themes",
+            Kind::FilterLists => "filter_lists",
+            Kind::RuleResources => "rule_resources",
         }
+    }
+
+    /// The manifest this kind's contributions are added to: the minimal one, with
+    /// logic and the capability (and scope) lists and rules need.
+    fn base(self) -> Value {
+        let mut base = minimal();
+        match self {
+            Kind::FilterLists => {
+                base["logic"] = json!({ "module": "l.wasm" });
+                base["capabilities"] = json!({ "required": ["shield.lists"] });
+            }
+            Kind::RuleResources => {
+                base["logic"] = json!({ "module": "l.wasm" });
+                base["capabilities"] = json!({ "required": ["page.rules"] });
+                base["scopes"] = json!({ "page.rules": { "sites": ["*"] } });
+            }
+            _ => {}
+        }
+        base
     }
 
     /// A minimal manifest with one valid contribution of this kind (and the command it
@@ -1580,8 +1796,16 @@ impl Kind {
             }),
             Kind::Settings => json!({ "settings": { "schema": "s.json", "version": 1 } }),
             Kind::Themes => json!({ "themes": [{ "id": "t", "file": "t.json" }] }),
+            Kind::FilterLists => json!({
+                "filter_lists": [{ "id": "ads", "title": "Ads", "file": "ads.txt" }]
+            }),
+            Kind::RuleResources => json!({
+                "rule_resources": [
+                    { "id": "r", "title": "Rules", "file": "r.json", "enabled": true }
+                ]
+            }),
         };
-        with(&minimal(), "/contributes", contributes)
+        with(&self.base(), "/contributes", contributes)
     }
 
     /// Changes to [`Kind::valid`] that must each be refused, with the field that fails.
@@ -1806,6 +2030,70 @@ impl Kind {
                     "contributes.themes[1].file",
                 ),
             ],
+            Kind::FilterLists => vec![
+                (
+                    "/contributes/filter_lists/0/id",
+                    json!("Ads"),
+                    "contributes.filter_lists[0].id",
+                ),
+                (
+                    "/contributes/filter_lists/0/title",
+                    json!(""),
+                    "contributes.filter_lists[0].title",
+                ),
+                (
+                    "/contributes/filter_lists/0/title",
+                    json!("A\u{202E}ds"),
+                    "contributes.filter_lists[0].title",
+                ),
+                (
+                    "/contributes/filter_lists/0/file",
+                    json!("ads.json"),
+                    "contributes.filter_lists[0].file",
+                ),
+                (
+                    "/contributes/filter_lists/0/file",
+                    json!("../ads.txt"),
+                    "contributes.filter_lists[0].file",
+                ),
+                (
+                    "/contributes/filter_lists/1",
+                    json!({ "id": "ads", "title": "Again", "file": "b.txt" }),
+                    "contributes.filter_lists[1].id",
+                ),
+                (
+                    "/contributes/filter_lists/1",
+                    json!({ "id": "b", "title": "Again", "file": "ads.txt" }),
+                    "contributes.filter_lists[1].file",
+                ),
+            ],
+            Kind::RuleResources => vec![
+                (
+                    "/contributes/rule_resources/0/id",
+                    json!("r 1"),
+                    "contributes.rule_resources[0].id",
+                ),
+                (
+                    "/contributes/rule_resources/0/title",
+                    json!(""),
+                    "contributes.rule_resources[0].title",
+                ),
+                (
+                    "/contributes/rule_resources/0/file",
+                    json!("r.txt"),
+                    "contributes.rule_resources[0].file",
+                ),
+                (
+                    "/contributes/rule_resources/1",
+                    json!({ "id": "r", "title": "Again", "file": "s.json", "enabled": false }),
+                    "contributes.rule_resources[1].id",
+                ),
+                (
+                    "/contributes/rule_resources/1",
+                    json!({ "id": "s", "title": "Again", "file": "r.json", "enabled": false }),
+                    "contributes.rule_resources[1].file",
+                ),
+            ],
         }
     }
 }
@@ -1892,12 +2180,19 @@ fn many(kind: Kind, count: usize) -> Value {
             Kind::Hotkeys => {
                 json!({ "command": format!("c{i}"), "suggested": format!("Ctrl+Alt+K{i}") })
             }
+            Kind::FilterLists => {
+                json!({ "id": format!("x{i}"), "title": "List", "file": format!("lists/{i}.txt") })
+            }
+            Kind::RuleResources => json!({
+                "id": format!("x{i}"), "title": "Rules", "file": format!("rules/{i}.json"),
+                "enabled": false
+            }),
             Kind::Settings => unreachable!(),
         })
         .collect();
     let mut contributes = json!({ "commands": commands });
     contributes[kind.field()] = json!(list);
-    with(&minimal(), "/contributes", contributes)
+    with(&kind.base(), "/contributes", contributes)
 }
 
 #[test]
@@ -1910,6 +2205,8 @@ fn every_contribution_list_has_its_limit() {
             Kind::Themes => MAX_THEMES,
             Kind::Menus => MAX_MENUS,
             Kind::Hotkeys => MAX_HOTKEYS,
+            Kind::FilterLists => MAX_FILTER_LISTS,
+            Kind::RuleResources => MAX_RULE_RESOURCES,
             // One settings schema per plugin: an object, not a list.
             Kind::Settings => continue,
         };
