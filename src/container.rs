@@ -59,8 +59,9 @@ pub const ROTATION_PATH: &str = "key-rotation.json";
 /// be the one module the manifest's `logic.module` names. Each is there for: `json` the
 /// manifest, contributions' declarations, settings schemas, themes and the rotation
 /// chain; `png` icons; `wasm` and `js` the plugin's logic (`js` from the JavaScript SDK,
-/// ADR 0030); `txt` licences, notices and filter lists.
-pub const EXTENSIONS: &[&str] = &["json", "png", "wasm", "js", "txt"];
+/// ADR 0030); `txt` licences, notices and filter lists; `css` content scripts' style
+/// sheets.
+pub const EXTENSIONS: &[&str] = &["json", "png", "wasm", "js", "txt", "css"];
 
 /// The domain string that starts every signed package header. It does not contain the
 /// product's name and never changes with a rename.

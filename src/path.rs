@@ -30,6 +30,8 @@ pub enum FileKind {
     Js,
     /// Plain text (`.txt`), such as a filter list.
     Txt,
+    /// A style sheet (`.css`) of a content script.
+    Css,
 }
 
 impl FileKind {
@@ -41,6 +43,7 @@ impl FileKind {
             FileKind::Wasm => "wasm",
             FileKind::Js => "js",
             FileKind::Txt => "txt",
+            FileKind::Css => "css",
         }
     }
 }
@@ -187,6 +190,7 @@ mod tests {
             FileKind::Wasm,
             FileKind::Js,
             FileKind::Txt,
+            FileKind::Css,
         ];
         for kind in kinds {
             let path = format!("file.{}", kind.extension());

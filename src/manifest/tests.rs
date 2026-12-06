@@ -19,6 +19,7 @@ const CAPABILITIES: &[&str] = &[
     "omnibox.keyword",
     "shield.lists",
     "page.rules",
+    "page.styles",
     "tabs.origins",
     "tabs.urls",
     "history.read",
@@ -1029,6 +1030,11 @@ fn with_needs(manifest: Value, name: &str) -> Value {
             manifest["contributes"] =
                 json!({ "filter_lists": [{ "id": "a", "title": "A", "file": "a.txt" }] });
         }
+        "page.styles" => {
+            manifest["logic"] = json!({ "module": "l.wasm" });
+            manifest["contributes"] =
+                json!({ "content_scripts": [{ "matches": ["<all_urls>"], "css": ["a.css"] }] });
+        }
         "page.rules" | "page.redirect" => {
             manifest["logic"] = json!({ "module": "l.wasm" });
             manifest["contributes"] = json!({
@@ -1701,10 +1707,11 @@ enum Kind {
     Themes,
     FilterLists,
     RuleResources,
+    ContentScripts,
 }
 
 impl Kind {
-    const ALL: [Kind; 9] = [
+    const ALL: [Kind; 10] = [
         Kind::Commands,
         Kind::Widgets,
         Kind::DataSources,
@@ -1714,6 +1721,7 @@ impl Kind {
         Kind::Themes,
         Kind::FilterLists,
         Kind::RuleResources,
+        Kind::ContentScripts,
     ];
 
     /// How many contributions of this kind a parsed manifest holds. The destructuring
@@ -1730,6 +1738,7 @@ impl Kind {
             themes,
             filter_lists,
             rule_resources,
+            content_scripts,
         } = contributes;
         match self {
             Kind::Commands => commands.len(),
@@ -1741,6 +1750,7 @@ impl Kind {
             Kind::Themes => themes.len(),
             Kind::FilterLists => filter_lists.len(),
             Kind::RuleResources => rule_resources.len(),
+            Kind::ContentScripts => content_scripts.len(),
         }
     }
 
@@ -1756,6 +1766,7 @@ impl Kind {
             Kind::Themes => "themes",
             Kind::FilterLists => "filter_lists",
             Kind::RuleResources => "rule_resources",
+            Kind::ContentScripts => "content_scripts",
         }
     }
 
@@ -1772,6 +1783,10 @@ impl Kind {
                 base["logic"] = json!({ "module": "l.wasm" });
                 base["capabilities"] = json!({ "required": ["page.rules"] });
                 base["scopes"] = json!({ "page.rules": { "sites": ["*"] } });
+            }
+            Kind::ContentScripts => {
+                base["logic"] = json!({ "module": "l.wasm" });
+                base["capabilities"] = json!({ "required": ["page.styles"] });
             }
             _ => {}
         }
@@ -1803,6 +1818,9 @@ impl Kind {
                 "rule_resources": [
                     { "id": "r", "title": "Rules", "file": "r.json", "enabled": true }
                 ]
+            }),
+            Kind::ContentScripts => json!({
+                "content_scripts": [{ "matches": ["https://*.example.org/*"], "css": ["s.css"] }]
             }),
         };
         with(&self.base(), "/contributes", contributes)
@@ -2094,6 +2112,58 @@ impl Kind {
                     "contributes.rule_resources[1].file",
                 ),
             ],
+            Kind::ContentScripts => vec![
+                (
+                    "/contributes/content_scripts/0/matches",
+                    json!([]),
+                    "contributes.content_scripts[0].matches",
+                ),
+                (
+                    "/contributes/content_scripts/0/matches/0",
+                    json!("HTTPS://example.org/*"),
+                    "contributes.content_scripts[0].matches[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/matches/0",
+                    json!("file:///*"),
+                    "contributes.content_scripts[0].matches[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/matches/1",
+                    json!("https://*.example.org/*"),
+                    "contributes.content_scripts[0].matches[1]",
+                ),
+                (
+                    "/contributes/content_scripts/0/exclude_matches",
+                    json!(["https://*.com/*"]),
+                    "contributes.content_scripts[0].exclude_matches[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/css/0",
+                    json!("s.txt"),
+                    "contributes.content_scripts[0].css[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/css/1",
+                    json!("s.css"),
+                    "contributes.content_scripts[0].css[1]",
+                ),
+                (
+                    "/contributes/content_scripts/0/css",
+                    json!([]),
+                    "contributes.content_scripts[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/run_at",
+                    json!("document_start"),
+                    "contributes.content_scripts[0]",
+                ),
+                (
+                    "/contributes/content_scripts/0/world",
+                    json!("ISOLATED"),
+                    "contributes.content_scripts[0]",
+                ),
+            ],
         }
     }
 }
@@ -2115,6 +2185,64 @@ fn with_appended(value: &Value, pointer: &str, new: Value) -> Value {
         return value;
     }
     with(value, pointer, new)
+}
+
+#[test]
+fn content_scripts_need_the_capability_of_what_they_hold() {
+    let base = Kind::ContentScripts.valid();
+    // Scripts need page.scripts, and the page's own world page.scripts.main, which this
+    // vocabulary does not have: both are refused at the entries.
+    let js = with(
+        &base,
+        "/contributes/content_scripts/0",
+        json!({ "matches": ["<all_urls>"], "css": ["s.css"], "js": ["s.js"] }),
+    );
+    assert_eq!(
+        check(&js).unwrap_err().field(),
+        "contributes.content_scripts"
+    );
+    let main = with(
+        &base,
+        "/contributes/content_scripts/0",
+        json!({ "matches": ["<all_urls>"], "js": ["s.js"], "world": "MAIN" }),
+    );
+    assert_eq!(
+        check(&main).unwrap_err().field(),
+        "contributes.content_scripts"
+    );
+    for (field, value) in [
+        ("run_at", json!("document_begin")),
+        ("world", json!("main")),
+    ] {
+        let entry = json!({ "matches": ["<all_urls>"], "js": ["s.js"], field: value });
+        let manifest = with(&base, "/contributes/content_scripts/0", entry);
+        assert_eq!(
+            check(&manifest).unwrap_err().field(),
+            format!("contributes.content_scripts[0].{field}")
+        );
+    }
+    // page.styles without a style sheet, and a style sheet without logic.
+    let empty = with(&base, "/contributes", json!({}));
+    assert_eq!(
+        check(&empty).unwrap_err().field(),
+        "contributes.content_scripts"
+    );
+    let mut no_logic = base.clone();
+    no_logic.as_object_mut().unwrap().remove("logic");
+    assert_eq!(
+        check(&no_logic).unwrap_err().field(),
+        "contributes.content_scripts"
+    );
+    // Parsed as written, with Chrome's defaults.
+    let manifest = check(&base).unwrap();
+    let script = &manifest.contributes.content_scripts[0];
+    assert_eq!(script.matches[0].as_str(), "https://*.example.org/*");
+    assert_eq!(script.run_at, RunAt::DocumentIdle);
+    assert_eq!(script.world, World::Isolated);
+    assert!(!script.all_frames);
+    assert!(manifest.files().iter().any(|f| f.as_str() == "s.css"));
+    assert!(script.applies_to("https://www.example.org/a"));
+    assert!(!script.applies_to("https://example.com/"));
 }
 
 #[test]
@@ -2187,6 +2315,9 @@ fn many(kind: Kind, count: usize) -> Value {
                 "id": format!("x{i}"), "title": "Rules", "file": format!("rules/{i}.json"),
                 "enabled": false
             }),
+            Kind::ContentScripts => json!({
+                "matches": [format!("https://s{i}.example.org/*")], "css": ["s.css"]
+            }),
             Kind::Settings => unreachable!(),
         })
         .collect();
@@ -2207,6 +2338,7 @@ fn every_contribution_list_has_its_limit() {
             Kind::Hotkeys => MAX_HOTKEYS,
             Kind::FilterLists => MAX_FILTER_LISTS,
             Kind::RuleResources => MAX_RULE_RESOURCES,
+            Kind::ContentScripts => MAX_CONTENT_SCRIPTS,
             // One settings schema per plugin: an object, not a list.
             Kind::Settings => continue,
         };
