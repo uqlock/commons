@@ -194,11 +194,17 @@ pub fn origin_of(url: &str) -> Option<String> {
 #[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Event {
+    /// `opener`: the tab it was opened from as a link, where the browser placed it
+    /// (`spaces::link_landing`); absent when it was opened otherwise, and when either
+    /// tab is private.
     #[serde(rename = "tab.created")]
     TabCreated {
         tab: TabId,
         workspace: WorkspaceId,
         location: Location,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+        opener: Option<TabId>,
     },
     #[serde(rename = "tab.closed")]
     TabClosed { tab: TabId },
@@ -442,6 +448,7 @@ pub mod samples {
                 tab: 1,
                 workspace: 0,
                 location: location(),
+                opener: Some(2),
             },
             Event::TabClosed { tab: 1 },
             Event::TabActivated { tab: 1 },
