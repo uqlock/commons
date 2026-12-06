@@ -20,8 +20,9 @@ use crate::names::{
     CapabilityName, IconName, InstanceKey, Key, Locale, Placement, StorageKey, Token, WidgetId,
 };
 use crate::request::{
-    CallResult, Error, ErrorCode, GroupInfo, HeaderName, HeaderValue, MenuAnchor, MenuItem, Method,
-    ModalSize, NotifyAction, PluginRequest, Response, SuggestionRow, TabInfo, Tone, WorkspaceInfo,
+    CallResult, DownloadInfo, DownloadStatus, Error, ErrorCode, GroupInfo, HeaderName, HeaderValue,
+    MenuAnchor, MenuItem, Method, ModalSize, NotifyAction, PluginRequest, Response, SuggestionRow,
+    TabInfo, Tone, WorkspaceInfo,
 };
 use crate::text::{List, Text};
 use crate::{events::EventKind, limits::PROTOCOL};
@@ -344,6 +345,16 @@ pub fn responses() -> Vec<Response> {
             }]),
         },
         Response::Created { id: 5 },
+        Response::Downloads {
+            downloads: list(vec![DownloadInfo {
+                download: 2,
+                name: text("report.pdf"),
+                state: DownloadStatus::Running,
+                received: 1_024,
+                total: -1,
+                origin: Some(text("https://example.org")),
+            }]),
+        },
     ];
     let kinds: Vec<_> = responses.iter().map(Response::kind).collect();
     assert_eq!(kinds, crate::request::ResponseKind::ALL);

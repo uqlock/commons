@@ -403,6 +403,8 @@ pub enum WakeReason {
     Automation,
     /// A message from one of its content scripts.
     PageMessage,
+    /// What the user typed after its address-bar keyword.
+    OmniboxInput,
     /// A placed copy of one of its logic widgets has no tree yet: the browser keeps no
     /// tree across restarts, so the plugin renders it (`start.widgets` lists it).
     Widget,
