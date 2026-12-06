@@ -120,8 +120,9 @@ pub const MAX_LISTED_TABS: usize = 1_000;
 pub const MAX_LISTED_WORKSPACES: usize = 256;
 /// Groups in one `groups` answer. Not documented.
 pub const MAX_LISTED_GROUPS: usize = 1_000;
-/// Downloads in one `downloads` answer: the newest are kept. Not documented.
-pub const MAX_LISTED_DOWNLOADS: usize = 200;
+/// Downloads in one `downloads` answer: the newest are kept. Not documented; small
+/// enough that entries with the longest names and origins still fit one message.
+pub const MAX_LISTED_DOWNLOADS: usize = 100;
 /// Rows one `history_query` returns (host-api, section 3.2).
 pub const MAX_HISTORY_ROWS: u32 = 100;
 /// Longest history search text. Not documented.
