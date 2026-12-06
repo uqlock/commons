@@ -147,6 +147,13 @@ pub const MAX_SUGGESTION_DETAIL: usize = 120;
 pub const MAX_OMNIBOX_TEXT: usize = 2_048;
 /// Longest theme id in `theme_apply`: the theme crate's longest id (`theme::ID_LEN`).
 pub const MAX_THEME_ID: usize = 128;
+/// Longest message between a plugin's content scripts and its logic, in characters:
+/// 16,384 characters are at most 64 KiB of UTF-8 (ADR 0035, "Messages"), and even
+/// escaped as JSON they fit a message frame.
+pub const MAX_PAGE_MESSAGE: usize = 16_384;
+/// Longest frame identifier in `page_message` and `page_post`: DevTools frame ids are
+/// 32 hexadecimal digits; the bound leaves room should their form change.
+pub const MAX_FRAME_ID: usize = 64;
 /// Longest clipboard text, in characters: 16,384 characters are at most 64 KiB of
 /// UTF-8 (host-api, section 3.2: at most 64 KiB).
 pub const MAX_CLIPBOARD_TEXT: usize = 16_384;

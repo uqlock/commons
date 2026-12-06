@@ -8,8 +8,9 @@
 use crate::events::Event;
 use crate::json::{Json, u53};
 use crate::limits::{
-    MAX_DIALOG_TEXT, MAX_DROPPED_TABS, MAX_EVENTS, MAX_FILE_NAME, MAX_GRANTED, MAX_INPUT_TEXT,
-    MAX_OMNIBOX_TEXT, MAX_PLACED_WIDGETS, MAX_SELECTION_TEXT, MAX_URL,
+    MAX_DIALOG_TEXT, MAX_DROPPED_TABS, MAX_EVENTS, MAX_FILE_NAME, MAX_FRAME_ID, MAX_GRANTED,
+    MAX_INPUT_TEXT, MAX_OMNIBOX_TEXT, MAX_PAGE_MESSAGE, MAX_PLACED_WIDGETS, MAX_SELECTION_TEXT,
+    MAX_URL,
 };
 use crate::names::{CapabilityName, InstanceKey, Key, Locale, Placement, Token, WidgetId};
 use crate::request::CallResult;
@@ -86,6 +87,15 @@ pub enum Delivery {
         input: u32,
         text: Text<MAX_OMNIBOX_TEXT>,
     },
+    /// A message from one of the plugin's content scripts: the tab, the frame (to
+    /// answer with `page_post`) and the committed origin of the document it runs in,
+    /// as the browser knows them, never as the page says.
+    PageMessage {
+        tab: TabId,
+        frame: Text<MAX_FRAME_ID>,
+        origin: Text<MAX_URL>,
+        data: Text<MAX_PAGE_MESSAGE>,
+    },
     /// A notification of the plugin's agent session.
     Automation {
         session: Token,
@@ -118,6 +128,7 @@ kinds! {
         ModalClosed = "modal_closed",
         NetChunk = "net_chunk",
         OmniboxInput = "omnibox_input",
+        PageMessage = "page_message",
         Automation = "automation",
         Widget = "widget",
         ConfigChanged = "config_changed",
@@ -137,6 +148,7 @@ impl Delivery {
             Delivery::ModalClosed { .. } => DeliveryKind::ModalClosed,
             Delivery::NetChunk { .. } => DeliveryKind::NetChunk,
             Delivery::OmniboxInput { .. } => DeliveryKind::OmniboxInput,
+            Delivery::PageMessage { .. } => DeliveryKind::PageMessage,
             Delivery::Automation { .. } => DeliveryKind::Automation,
             Delivery::Widget { .. } => DeliveryKind::Widget,
             Delivery::ConfigChanged { .. } => DeliveryKind::ConfigChanged,
@@ -389,6 +401,8 @@ pub enum WakeReason {
     Data,
     /// The start of an agent session.
     Automation,
+    /// A message from one of its content scripts.
+    PageMessage,
     /// A placed copy of one of its logic widgets has no tree yet: the browser keeps no
     /// tree across restarts, so the plugin renders it (`start.widgets` lists it).
     Widget,

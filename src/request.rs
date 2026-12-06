@@ -17,6 +17,7 @@ use crate::limits::{
     MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL, MAX_SUGGESTION_TITLE,
     MAX_SUGGESTIONS, MAX_THEME_ID, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
 };
+use crate::limits::{MAX_FRAME_ID, MAX_PAGE_MESSAGE};
 use crate::names::{CapabilityName, IconName, InstanceKey, Key, StorageKey, Token, WidgetId};
 use crate::text::{List, Text, is_plain};
 use crate::url::parse_web_url;
@@ -245,6 +246,15 @@ pub enum PluginRequest {
     ThemeApply {
         theme: Text<MAX_THEME_ID>,
     },
+    /// Sends `data` to the plugin's content scripts in tab `tab`: in the frame `frame`
+    /// names (as a `page_message` gave it), or in the top frame when it is absent.
+    PagePost {
+        tab: TabId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+        frame: Option<Text<MAX_FRAME_ID>>,
+        data: Text<MAX_PAGE_MESSAGE>,
+    },
     /// Rows answering the `omnibox_input` numbered `input`.
     OmniboxSuggestions {
         input: u32,
@@ -311,6 +321,7 @@ kinds! {
         ClipboardWrite = "clipboard_write",
         PageSnapshot = "page_snapshot",
         ThemeApply = "theme_apply",
+        PagePost = "page_post",
         OmniboxSuggestions = "omnibox_suggestions",
         NetFetch = "net_fetch",
         NetCancel = "net_cancel",
@@ -644,6 +655,7 @@ impl PluginRequest {
             PluginRequest::ClipboardWrite { .. } => RequestKind::ClipboardWrite,
             PluginRequest::PageSnapshot { .. } => RequestKind::PageSnapshot,
             PluginRequest::ThemeApply { .. } => RequestKind::ThemeApply,
+            PluginRequest::PagePost { .. } => RequestKind::PagePost,
             PluginRequest::OmniboxSuggestions { .. } => RequestKind::OmniboxSuggestions,
             PluginRequest::NetFetch { .. } => RequestKind::NetFetch,
             PluginRequest::NetCancel { .. } => RequestKind::NetCancel,
@@ -747,6 +759,12 @@ impl PluginRequest {
                 }
                 Ok(())
             }
+            PluginRequest::PagePost { frame, .. } => match frame {
+                Some(frame) if !is_frame_id(frame) => {
+                    Err(invalid("frame is not a frame identifier"))
+                }
+                _ => Ok(()),
+            },
             PluginRequest::OmniboxSuggestions { rows, .. } => {
                 for row in rows.iter() {
                     if row.title.is_empty() {
@@ -817,6 +835,13 @@ impl PluginRequest {
             | PluginRequest::NetCancel { .. } => Ok(()),
         }
     }
+}
+
+/// Whether `frame` has the form of a DevTools frame identifier: ASCII letters and
+/// digits, not empty. The browser still checks that the frame is one where the
+/// plugin's scripts run.
+pub fn is_frame_id(frame: &str) -> bool {
+    !frame.is_empty() && frame.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The outcome of a call.
@@ -1471,6 +1496,30 @@ mod tests {
             limit: 1,
         };
         assert_eq!(code(&history), Some(ErrorCode::Invalid));
+    }
+
+    #[test]
+    fn page_posts_name_a_frame_by_its_identifier_or_none() {
+        let post = |frame: Option<&str>| PluginRequest::PagePost {
+            tab: 3,
+            frame: frame.map(text),
+            data: text("any \u{0} text, quotes \" and </script> included"),
+        };
+        assert_eq!(code(&post(None)), None);
+        assert_eq!(code(&post(Some("8E3C1F0A9B2D4E5F6A7B8C9D0E1F2A3B"))), None);
+        for bad in ["", "8E3C-1F", "../x", " 8E3C", "8E3C\n", "ÉCOLE", "a;b"] {
+            assert_eq!(code(&post(Some(bad))), Some(ErrorCode::Invalid), "{bad:?}");
+        }
+        // The data's limit holds at decoding, in characters.
+        let at = "é".repeat(MAX_PAGE_MESSAGE);
+        assert!(parses(json!({"req": "page_post", "tab": 1, "data": at})));
+        let past = "a".repeat(MAX_PAGE_MESSAGE + 1);
+        assert!(!parses(json!({"req": "page_post", "tab": 1, "data": past})));
+        let long_frame = "A".repeat(MAX_FRAME_ID + 1);
+        assert!(!parses(
+            json!({"req": "page_post", "tab": 1, "frame": long_frame, "data": ""})
+        ));
+        assert!(!parses(json!({"req": "page_post", "tab": 1})));
     }
 
     #[test]
