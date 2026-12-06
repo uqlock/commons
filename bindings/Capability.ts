@@ -3,4 +3,4 @@
 /**
  * A named right a plugin holds.
  */
-export type Capability = "browser.events" | "notify" | "clipboard.write" | "theme.apply" | "tabs.read" | "tabs.write" | "workspaces.read" | "workspaces.write" | "net:user" | "omnibox.keyword" | "shield.lists" | "page.rules" | "tabs.origins" | "tabs.urls" | "history.read" | "downloads.read" | "shield.read" | "ui.html" | "page.redirect" | "page.read" | "clipboard.read" | "automation" | "credentials.fill";
+export type Capability = "browser.events" | "notify" | "clipboard.write" | "theme.apply" | "tabs.read" | "tabs.write" | "workspaces.read" | "workspaces.write" | "net:user" | "omnibox.keyword" | "shield.lists" | "page.rules" | "page.styles" | "tabs.origins" | "tabs.urls" | "history.read" | "downloads.read" | "shield.read" | "ui.html" | "page.redirect" | "page.read" | "clipboard.read" | "automation" | "credentials.fill";
