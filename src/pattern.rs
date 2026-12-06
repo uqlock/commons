@@ -130,6 +130,37 @@ impl MatchPattern {
         let Some(parts) = split(url) else {
             return false;
         };
+        self.matches_site(&parts) && glob(&self.path, parts.path)
+    }
+
+    /// Whether a document of origin `origin` (`https://host[:port]`, as DevTools
+    /// reports a frame's security origin) can be on a page this pattern matches: its
+    /// scheme and host, whatever the path.
+    pub fn matches_origin(&self, origin: &str) -> bool {
+        split(origin).is_some_and(|parts| self.matches_site(&parts))
+    }
+
+    /// The pattern's parts, for a matcher written in another language that must
+    /// agree with [`MatchPattern::matches`].
+    pub fn parts(&self) -> PatternParts<'_> {
+        let (host_rule, host) = match &self.host {
+            Host::Any => ("any", ""),
+            Host::Under(name) => ("under", name.as_str()),
+            Host::Exact(name) => ("exact", name.as_str()),
+        };
+        PatternParts {
+            scheme: match self.scheme {
+                Scheme::Http => "http",
+                Scheme::Https => "https",
+                Scheme::Both => "*",
+            },
+            host_rule,
+            host,
+            path: &self.path,
+        }
+    }
+
+    fn matches_site(&self, parts: &Parts<'_>) -> bool {
         let scheme = matches!(
             (self.scheme, parts.scheme.as_str()),
             (Scheme::Both, "http" | "https") | (Scheme::Http, "http") | (Scheme::Https, "https")
@@ -145,8 +176,21 @@ impl MatchPattern {
                         .is_some_and(|rest| rest.ends_with('.'))
             }
         };
-        scheme && host && glob(&self.path, parts.path)
+        scheme && host
     }
+}
+
+/// A pattern's parts (see [`MatchPattern::parts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatternParts<'a> {
+    /// `http`, `https` or `*` for both.
+    pub scheme: &'static str,
+    /// `any` (every host), `under` (the host and every host under it) or `exact`.
+    pub host_rule: &'static str,
+    /// Lowercase, empty for `any`.
+    pub host: &'a str,
+    /// Starts with `/`; `*` stands for any run of characters.
+    pub path: &'a str,
 }
 
 /// Refuses a `*` anywhere in a host name but a leading `*.`.
@@ -406,5 +450,34 @@ mod tests {
         let url = format!("https://example.org/{}", "a".repeat(8000));
         assert!(!p.matches(&url));
         assert!(p.matches(&format!("{url}b")));
+    }
+
+    #[test]
+    fn origins_match_by_scheme_and_host_whatever_the_path() {
+        let p = parse("https://*.example.org/mail/*");
+        for origin in [
+            "https://example.org",
+            "https://a.example.org:8443",
+            "https://A.Example.org",
+        ] {
+            assert!(p.matches_origin(origin), "{origin}");
+        }
+        for origin in [
+            "http://example.org",
+            "https://example.org.evil",
+            "https://badexample.org",
+            "null",
+            "",
+            "https://",
+        ] {
+            assert!(!p.matches_origin(origin), "{origin}");
+        }
+        assert!(parse("<all_urls>").matches_origin("http://127.0.0.1:8080"));
+        let pattern = parse("http://*.example.org/a*");
+        let parts = pattern.parts();
+        assert_eq!(
+            (parts.scheme, parts.host_rule, parts.host, parts.path),
+            ("http", "under", "example.org", "/a*")
+        );
     }
 }
