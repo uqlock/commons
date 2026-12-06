@@ -8,7 +8,7 @@
 //! modal exists, whether an agent session is active) is the browser's to check later.
 
 use crate::events::{EventKind, Location};
-use crate::json::{Json, opt_u53, u53};
+use crate::json::{Json, i53, opt_u53, u53};
 use crate::limits::{
     MAX_BADGE, MAX_ERROR_DETAIL, MAX_HEADER_NAME, MAX_HEADER_VALUE, MAX_HISTORY_ROWS,
     MAX_HISTORY_TEXT, MAX_ICON_NAME, MAX_LISTED_GROUPS, MAX_LISTED_TABS, MAX_LISTED_WORKSPACES,
@@ -17,7 +17,7 @@ use crate::limits::{
     MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL, MAX_SUGGESTION_TITLE,
     MAX_SUGGESTIONS, MAX_THEME_ID, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
 };
-use crate::limits::{MAX_FRAME_ID, MAX_PAGE_MESSAGE};
+use crate::limits::{MAX_FILE_NAME, MAX_FRAME_ID, MAX_LISTED_DOWNLOADS, MAX_PAGE_MESSAGE};
 use crate::names::{CapabilityName, IconName, InstanceKey, Key, StorageKey, Token, WidgetId};
 use crate::text::{List, Text, is_plain};
 use crate::url::parse_web_url;
@@ -921,6 +921,10 @@ pub enum Response {
     },
     /// The id of what `workspace_create` or `group_create` made.
     Created { id: u32 },
+    /// This session's downloads, oldest first (`downloads_list`).
+    Downloads {
+        downloads: List<DownloadInfo, MAX_LISTED_DOWNLOADS>,
+    },
 }
 
 kinds! {
@@ -938,6 +942,7 @@ kinds! {
         Workspaces = "workspaces",
         Groups = "groups",
         Created = "created",
+        Downloads = "downloads",
     }
 }
 
@@ -956,6 +961,7 @@ impl Response {
             Response::Workspaces { .. } => ResponseKind::Workspaces,
             Response::Groups { .. } => ResponseKind::Groups,
             Response::Created { .. } => ResponseKind::Created,
+            Response::Downloads { .. } => ResponseKind::Downloads,
         }
     }
 }
@@ -1002,6 +1008,42 @@ pub struct GroupInfo {
     pub name: Text<MAX_NAME>,
     pub color: Text<MAX_ICON_NAME>,
     pub collapsed: bool,
+}
+
+/// A download as `downloads_list` gives it: its file name only, never a path, and the
+/// origin of the address it came from, never the address. Downloads from private tabs
+/// are never listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(deny_unknown_fields)]
+pub struct DownloadInfo {
+    /// The id the `download.*` events name.
+    pub download: u32,
+    pub name: Text<MAX_FILE_NAME>,
+    pub state: DownloadStatus,
+    #[serde(with = "i53")]
+    #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+    pub received: i64,
+    /// Negative when the server sent no size.
+    #[serde(with = "i53")]
+    #[cfg_attr(any(test, feature = "ts"), ts(type = "number"))]
+    pub total: i64,
+    /// `null` for a file the browser saved itself (a page, a print) and for an
+    /// address that is not `http(s)`.
+    pub origin: Option<Text<MAX_URL>>,
+}
+
+/// Where a download stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadStatus {
+    Running,
+    Paused,
+    /// Stopped on its own (the connection or the disk failed); it can be resumed.
+    Interrupted,
+    Completed,
+    Canceled,
 }
 
 /// A failed call: a code and a detail that never contains data the plugin may not see
