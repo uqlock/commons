@@ -16,6 +16,7 @@
 use crate::host::{check_host, check_https_url};
 use crate::names::PRODUCT_ID_LABEL;
 use crate::path::{FileKind, PackagePath};
+use crate::pattern::MatchPattern;
 use crate::text::{check_plain, escape, quote};
 use crate::version::Version;
 use std::collections::HashSet;
@@ -69,6 +70,14 @@ pub const MAX_DATA_SOURCES: usize = 8;
 pub const MAX_THEMES: usize = 8;
 /// Most context menu entries.
 pub const MAX_MENUS: usize = 64;
+/// Most filter lists in `contributes.filter_lists`.
+pub const MAX_FILTER_LISTS: usize = 8;
+/// Most request rule files in `contributes.rule_resources`.
+pub const MAX_RULE_RESOURCES: usize = 8;
+/// Most entries in `contributes.content_scripts`.
+pub const MAX_CONTENT_SCRIPTS: usize = 16;
+/// Most style sheets, and most scripts, in one content script entry.
+pub const MAX_CONTENT_FILES: usize = 8;
 /// Most hotkey suggestions.
 pub const MAX_HOTKEYS: usize = 64;
 /// Longest `when` predicate, in bytes (the predicate grammar's own limit).
@@ -91,8 +100,17 @@ pub const MENU_FIELDS: &[&str] = &[
     "image.url",
 ];
 
-/// The capability whose sites `scopes` lists.
+/// The capabilities whose sites `scopes` lists, each under its own name.
 const AUTOMATION: &str = "automation";
+const PAGE_RULES: &str = "page.rules";
+const PAGE_REDIRECT: &str = "page.redirect";
+/// The capability filter lists need.
+const SHIELD_LISTS: &str = "shield.lists";
+/// The capabilities content scripts need: style sheets, isolated-world scripts, and
+/// scripts in the page's own world.
+const PAGE_STYLES: &str = "page.styles";
+const PAGE_SCRIPTS: &str = "page.scripts";
+const PAGE_SCRIPTS_MAIN: &str = "page.scripts.main";
 /// Prefix of capabilities that allow HTTPS to one host.
 const NET_PREFIX: &str = "net:";
 /// The capability for hosts the user enters in the plugin's settings. It is in the
@@ -188,6 +206,12 @@ pub struct Manifest {
     pub optional: Vec<Capability>,
     /// The sites `automation` may run on; present exactly when `automation` is listed.
     pub automation_sites: Option<Sites>,
+    /// The sites whose pages the plugin's request rules apply on; present exactly when
+    /// `page.rules` is listed.
+    pub rules_sites: Option<Sites>,
+    /// The sites whose pages its rules may redirect to another site from; present
+    /// exactly when `page.redirect` is listed, and never every site.
+    pub redirect_sites: Option<Sites>,
     /// Where the plugin's store is kept.
     pub storage: Storage,
     /// The event kinds the plugin subscribes to.
@@ -219,6 +243,11 @@ impl Manifest {
         );
         files.extend(contributes.settings.iter().map(|settings| &settings.schema));
         files.extend(contributes.themes.iter().map(|theme| &theme.file));
+        files.extend(contributes.filter_lists.iter().map(|list| &list.file));
+        files.extend(contributes.rule_resources.iter().map(|rules| &rules.file));
+        for script in &contributes.content_scripts {
+            files.extend(script.css.iter().chain(&script.js));
+        }
         let mut seen = HashSet::new();
         files.retain(|path| seen.insert(*path));
         files
@@ -241,6 +270,9 @@ impl Manifest {
             && c.menus.is_empty()
             && c.hotkeys.is_empty()
             && c.settings.is_none()
+            && c.filter_lists.is_empty()
+            && c.rule_resources.is_empty()
+            && c.content_scripts.is_empty()
     }
 }
 
@@ -346,6 +378,77 @@ pub struct Contributions {
     /// Themes (`theme.json` files, ADR 0029), checked by the theme parser when the
     /// package is installed.
     pub themes: Vec<FileContribution>,
+    /// Filter lists (`.txt`, Adblock syntax) the user may turn on, each off until then.
+    pub filter_lists: Vec<ListContribution>,
+    /// Request rule files (`.json`, ADR 0035), each on or off as `enabled` says until
+    /// the user switches it.
+    pub rule_resources: Vec<ListContribution>,
+    /// Style sheets and scripts for the pages their match patterns name, in Chrome's
+    /// `content_scripts` shape (ADR 0035).
+    pub content_scripts: Vec<ContentScript>,
+}
+
+/// Style sheets and scripts for the pages that match, as Chrome's `content_scripts`
+/// entries name them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentScript {
+    /// The pages it applies to, at least one pattern.
+    pub matches: Vec<MatchPattern>,
+    /// Pages it never applies to, though they match.
+    pub exclude_matches: Vec<MatchPattern>,
+    /// `.css` files, added to matching pages (`page.styles`).
+    pub css: Vec<PackagePath>,
+    /// `.js` files, run in matching pages (`page.scripts`).
+    pub js: Vec<PackagePath>,
+    /// When its scripts run.
+    pub run_at: RunAt,
+    /// The world its scripts run in.
+    pub world: World,
+    /// Whether it applies to frames inside the page too, not only to the top document.
+    pub all_frames: bool,
+}
+
+impl ContentScript {
+    /// Whether it applies to a document at `url`: a pattern of `matches` matches it and
+    /// none of `exclude_matches` does.
+    pub fn applies_to(&self, url: &str) -> bool {
+        self.matches.iter().any(|p| p.matches(url))
+            && !self.exclude_matches.iter().any(|p| p.matches(url))
+    }
+}
+
+/// When a content script's scripts run, as Chrome's `run_at` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunAt {
+    /// Before the page's own scripts (`document_start`).
+    DocumentStart,
+    /// Once the document is parsed (`document_end`).
+    DocumentEnd,
+    /// Once it has loaded or soon after (`document_idle`, the default).
+    DocumentIdle,
+}
+
+/// The JavaScript world a content script's scripts run in, as Chrome's `world` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum World {
+    /// A world of the plugin's own, sharing only the DOM with the page (`ISOLATED`, the
+    /// default).
+    Isolated,
+    /// The page's own world (`MAIN`).
+    Main,
+}
+
+/// A filter list or a request rule file the user switches on and off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListContribution {
+    /// `[a-z0-9_-]`, 1 to [`MAX_CONTRIBUTION_ID`] bytes, unique in its list.
+    pub id: String,
+    /// Plain text, 1 to [`MAX_TITLE`] characters, shown beside its switch.
+    pub title: String,
+    /// The file in the package.
+    pub file: PackagePath,
+    /// Whether it is on before the user switches it; filter lists are always off.
+    pub enabled: bool,
 }
 
 /// A command menus, hotkeys and controls can run.
@@ -485,6 +588,10 @@ mod raw {
     pub struct Scopes {
         #[serde(default, deserialize_with = "present")]
         pub automation: Option<SiteScope>,
+        #[serde(default, rename = "page.rules", deserialize_with = "present")]
+        pub page_rules: Option<SiteScope>,
+        #[serde(default, rename = "page.redirect", deserialize_with = "present")]
+        pub page_redirect: Option<SiteScope>,
     }
 
     #[derive(Deserialize)]
@@ -533,6 +640,47 @@ mod raw {
         pub settings: Option<Settings>,
         #[serde(default)]
         pub themes: Vec<FileRef>,
+        #[serde(default)]
+        pub filter_lists: Vec<ListRef>,
+        #[serde(default)]
+        pub rule_resources: Vec<RulesRef>,
+        #[serde(default)]
+        pub content_scripts: Vec<ContentScript>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ContentScript {
+        pub matches: Vec<String>,
+        #[serde(default)]
+        pub exclude_matches: Vec<String>,
+        #[serde(default)]
+        pub css: Vec<String>,
+        #[serde(default)]
+        pub js: Vec<String>,
+        #[serde(default)]
+        pub run_at: Option<String>,
+        #[serde(default)]
+        pub world: Option<String>,
+        #[serde(default)]
+        pub all_frames: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ListRef {
+        pub id: String,
+        pub title: String,
+        pub file: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct RulesRef {
+        pub id: String,
+        pub title: String,
+        pub file: String,
+        pub enabled: bool,
     }
 
     #[derive(Deserialize)]
@@ -646,6 +794,13 @@ const LIST_FIELDS: &[&str] = &[
     "hotkeys",
     "themes",
     "receives",
+    "filter_lists",
+    "rule_resources",
+    "content_scripts",
+    "matches",
+    "exclude_matches",
+    "css",
+    "js",
 ];
 
 /// Refuses arrays anywhere but as the value of one of [`LIST_FIELDS`], and arrays
@@ -852,9 +1007,85 @@ impl Checker<'_> {
             }
             None => None,
         };
+        let rules_sites = scope(
+            PAGE_RULES,
+            raw.scopes.page_rules.as_ref(),
+            listed(PAGE_RULES),
+        )?;
+        let redirect_sites = scope(
+            PAGE_REDIRECT,
+            raw.scopes.page_redirect.as_ref(),
+            listed(PAGE_REDIRECT),
+        )?;
+        if redirect_sites == Some(Sites::All) {
+            return Err(ManifestError::new(
+                "scopes.page.redirect.sites",
+                "lists \"*\": redirects to another site are allowed only from listed sites",
+            ));
+        }
+        if listed(PAGE_REDIRECT) && !listed(PAGE_RULES) {
+            return Err(ManifestError::new(
+                "capabilities",
+                "list page.redirect without page.rules: redirects are request rules",
+            ));
+        }
         let events = self.events(&raw.events, logic.is_some())?;
         let replaces = self.replaces(&raw.replaces, logic.is_some())?;
         let contributes = self.contributions(&raw.contributes)?;
+        for (field, present, capability) in [
+            (
+                "contributes.filter_lists",
+                !contributes.filter_lists.is_empty(),
+                SHIELD_LISTS,
+            ),
+            (
+                "contributes.rule_resources",
+                !contributes.rule_resources.is_empty(),
+                PAGE_RULES,
+            ),
+            (
+                "contributes.content_scripts",
+                contributes
+                    .content_scripts
+                    .iter()
+                    .any(|c| !c.css.is_empty()),
+                PAGE_STYLES,
+            ),
+            (
+                "contributes.content_scripts",
+                contributes.content_scripts.iter().any(|c| !c.js.is_empty()),
+                PAGE_SCRIPTS,
+            ),
+            (
+                "contributes.content_scripts",
+                contributes
+                    .content_scripts
+                    .iter()
+                    .any(|c| c.world == World::Main),
+                PAGE_SCRIPTS_MAIN,
+            ),
+        ] {
+            if present && !listed(capability) {
+                return Err(ManifestError::new(
+                    field,
+                    format!("needs {capability}, which is not among the capabilities"),
+                ));
+            }
+            if !present && listed(capability) {
+                return Err(ManifestError::new(
+                    field,
+                    format!("has nothing that needs {capability}, which is among the capabilities"),
+                ));
+            }
+            // Their switches and grants are kept with the plugins the hosts run.
+            if present && logic.is_none() {
+                return Err(ManifestError::new(
+                    field,
+                    "is set, but the plugin has no logic: lists, rules and content scripts \
+                     need a logic module in this version",
+                ));
+            }
+        }
         let storage = self.storage(raw.storage.as_ref(), &required, &optional, &contributes)?;
         let release_url = match raw.update {
             Some(update) => {
@@ -882,6 +1113,8 @@ impl Checker<'_> {
             required,
             optional,
             automation_sites,
+            rules_sites,
+            redirect_sites,
             storage,
             events,
             replaces,
@@ -1095,6 +1328,59 @@ impl Checker<'_> {
         let data_sources = file_contributions("data_sources", &raw.data_sources, MAX_DATA_SOURCES)?;
         let themes = file_contributions("themes", &raw.themes, MAX_THEMES)?;
 
+        let mut list_contributions = |list: &str,
+                                      raw: &[(&str, &str, &str, bool)],
+                                      kind: FileKind,
+                                      max: usize|
+         -> Result<Vec<ListContribution>, ManifestError> {
+            at_most(&format!("contributes.{list}"), raw, max)?;
+            let mut ids = HashSet::new();
+            let mut out = Vec::new();
+            for (i, (id, title, file, enabled)) in raw.iter().enumerate() {
+                let field = format!("contributes.{list}[{i}]");
+                at(&format!("{field}.id"), check_contribution_id(id))?;
+                if !ids.insert(*id) {
+                    return Err(ManifestError::new(
+                        format!("{field}.id"),
+                        "is used by another entry of the list",
+                    ));
+                }
+                at(&format!("{field}.title"), check_plain(title, 1, MAX_TITLE))?;
+                let file = at(&format!("{field}.file"), PackagePath::parse(file, kind))?;
+                if kind == FileKind::Json {
+                    claim_json(&format!("{field}.file"), &file)?;
+                } else if out.iter().any(|l: &ListContribution| l.file == file) {
+                    return Err(ManifestError::new(
+                        format!("{field}.file"),
+                        "names a file another entry of the list already names",
+                    ));
+                }
+                out.push(ListContribution {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    file,
+                    enabled: *enabled,
+                });
+            }
+            Ok(out)
+        };
+        let lists: Vec<_> = raw
+            .filter_lists
+            .iter()
+            .map(|l| (l.id.as_str(), l.title.as_str(), l.file.as_str(), false))
+            .collect();
+        let filter_lists =
+            list_contributions("filter_lists", &lists, FileKind::Txt, MAX_FILTER_LISTS)?;
+        let rules: Vec<_> = raw
+            .rule_resources
+            .iter()
+            .map(|r| (r.id.as_str(), r.title.as_str(), r.file.as_str(), r.enabled))
+            .collect();
+        let rule_resources =
+            list_contributions("rule_resources", &rules, FileKind::Json, MAX_RULE_RESOURCES)?;
+
+        let content_scripts = content_scripts(&raw.content_scripts)?;
+
         at_most("contributes.menus", &raw.menus, MAX_MENUS)?;
         let mut menus = Vec::new();
         let mut entries = HashSet::new();
@@ -1242,6 +1528,9 @@ impl Checker<'_> {
             hotkeys,
             settings,
             themes,
+            filter_lists,
+            rule_resources,
+            content_scripts,
         })
     }
 
@@ -1296,7 +1585,122 @@ impl Checker<'_> {
     }
 }
 
+/// The sites of `capability`'s scope (`scopes.<capability>`), which must be there
+/// exactly when the capability is `listed`.
+fn scope(
+    capability: &str,
+    raw: Option<&raw::SiteScope>,
+    listed: bool,
+) -> Result<Option<Sites>, ManifestError> {
+    let field = format!("scopes.{capability}");
+    match raw {
+        Some(_) if !listed => Err(ManifestError::new(
+            field,
+            format!("is set, but {capability} is not among the capabilities"),
+        )),
+        Some(scope) => Ok(Some(sites(&format!("{field}.sites"), &scope.sites)?)),
+        None if listed => Err(ManifestError::new(
+            field,
+            format!("is missing: the {capability} capability needs the sites it applies on"),
+        )),
+        None => Ok(None),
+    }
+}
+
 /// A site scope: `["*"]` alone, or 1 to [`MAX_SITES`] distinct hosts and `*.` suffixes.
+/// The content script entries of `raw`, checked.
+fn content_scripts(raw: &[raw::ContentScript]) -> Result<Vec<ContentScript>, ManifestError> {
+    at_most("contributes.content_scripts", raw, MAX_CONTENT_SCRIPTS)?;
+    let patterns = |field: &str, raw: &[String]| -> Result<Vec<MatchPattern>, ManifestError> {
+        at_most(field, raw, MAX_SITES)?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (i, text) in raw.iter().enumerate() {
+            let field = format!("{field}[{i}]");
+            let pattern = at(&field, MatchPattern::parse(text))?;
+            if !seen.insert(pattern.clone()) {
+                return Err(ManifestError::new(
+                    field,
+                    "lists that pattern a second time",
+                ));
+            }
+            out.push(pattern);
+        }
+        Ok(out)
+    };
+    let files = |field: &str, raw: &[String], kind: FileKind| {
+        at_most(field, raw, MAX_CONTENT_FILES)?;
+        let mut out: Vec<PackagePath> = Vec::new();
+        for (i, file) in raw.iter().enumerate() {
+            let field = format!("{field}[{i}]");
+            let path = at(&field, PackagePath::parse(file, kind))?;
+            if out.contains(&path) {
+                return Err(ManifestError::new(field, "names that file a second time"));
+            }
+            out.push(path);
+        }
+        Ok::<_, ManifestError>(out)
+    };
+    let mut out = Vec::new();
+    for (i, entry) in raw.iter().enumerate() {
+        let field = format!("contributes.content_scripts[{i}]");
+        let matches = patterns(&format!("{field}.matches"), &entry.matches)?;
+        if matches.is_empty() {
+            return Err(ManifestError::new(
+                format!("{field}.matches"),
+                "is empty: name the pages it applies to",
+            ));
+        }
+        let exclude_matches =
+            patterns(&format!("{field}.exclude_matches"), &entry.exclude_matches)?;
+        let css = files(&format!("{field}.css"), &entry.css, FileKind::Css)?;
+        let js = files(&format!("{field}.js"), &entry.js, FileKind::Js)?;
+        if css.is_empty() && js.is_empty() {
+            return Err(ManifestError::new(field, "has neither css nor js"));
+        }
+        let run_at = match entry.run_at.as_deref() {
+            None | Some("document_idle") => RunAt::DocumentIdle,
+            Some("document_start") => RunAt::DocumentStart,
+            Some("document_end") => RunAt::DocumentEnd,
+            Some(other) => {
+                return Err(ManifestError::new(
+                    format!("{field}.run_at"),
+                    format!(
+                        "is {}: document_start, document_end or document_idle",
+                        quote(other)
+                    ),
+                ));
+            }
+        };
+        let world = match entry.world.as_deref() {
+            None | Some("ISOLATED") => World::Isolated,
+            Some("MAIN") => World::Main,
+            Some(other) => {
+                return Err(ManifestError::new(
+                    format!("{field}.world"),
+                    format!("is {}: ISOLATED or MAIN", quote(other)),
+                ));
+            }
+        };
+        if js.is_empty() && (entry.run_at.is_some() || entry.world.is_some()) {
+            return Err(ManifestError::new(
+                field,
+                "sets run_at or world without js: style sheets are added as the document starts",
+            ));
+        }
+        out.push(ContentScript {
+            matches,
+            exclude_matches,
+            css,
+            js,
+            run_at,
+            world,
+            all_frames: entry.all_frames,
+        });
+    }
+    Ok(out)
+}
+
 fn sites(field: &str, raw: &[String]) -> Result<Sites, ManifestError> {
     if raw.is_empty() {
         return Err(ManifestError::new(field, "is empty"));

@@ -28,6 +28,10 @@ pub enum FileKind {
     Wasm,
     /// A JavaScript module built by the JavaScript SDK (`.js`, ADR 0030).
     Js,
+    /// Plain text (`.txt`), such as a filter list.
+    Txt,
+    /// A style sheet (`.css`) of a content script.
+    Css,
 }
 
 impl FileKind {
@@ -38,6 +42,8 @@ impl FileKind {
             FileKind::Png => "png",
             FileKind::Wasm => "wasm",
             FileKind::Js => "js",
+            FileKind::Txt => "txt",
+            FileKind::Css => "css",
         }
     }
 }
@@ -178,7 +184,14 @@ mod tests {
 
     #[test]
     fn every_kind_needs_its_own_extension() {
-        let kinds = [FileKind::Json, FileKind::Png, FileKind::Wasm, FileKind::Js];
+        let kinds = [
+            FileKind::Json,
+            FileKind::Png,
+            FileKind::Wasm,
+            FileKind::Js,
+            FileKind::Txt,
+            FileKind::Css,
+        ];
         for kind in kinds {
             let path = format!("file.{}", kind.extension());
             assert!(PackagePath::parse(&path, kind).is_ok());

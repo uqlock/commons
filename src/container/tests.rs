@@ -497,8 +497,8 @@ fn magic_and_version_are_checked() {
 struct Catalog;
 
 impl Vocabulary for Catalog {
-    fn is_capability(&self, _: &str) -> bool {
-        false
+    fn is_capability(&self, name: &str) -> bool {
+        name == "page.scripts"
     }
     fn reveals_browsing_data(&self, _: &str) -> bool {
         false
@@ -613,6 +613,51 @@ fn a_javascript_module_is_a_module_like_a_webassembly_one() {
     assert!(with(&wasm, &[("logic.wasm", wasm_bytes), ("stray.js", b"")]).is_err());
     assert!(with(&js, &[("logic.js", b""), ("other.js", b"")]).is_err());
     assert!(with(&js, &[("logic.js", b""), ("logic.wasm", wasm_bytes)]).is_err());
+}
+
+#[test]
+fn content_scripts_are_code_the_manifest_names_and_never_the_logic_module() {
+    let with_scripts = |module: &str, scripts: &[&str]| {
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&manifest_json(Some(module))).unwrap();
+        value["capabilities"] = json!({ "required": ["page.scripts"] });
+        value["contributes"]["content_scripts"] =
+            json!([{ "matches": ["https://example.org/*"], "js": scripts }]);
+        serde_json::to_vec(&value).unwrap()
+    };
+    let check_with = |manifest: &[u8], extra: &[(&str, &[u8])]| {
+        let mut files: Vec<(&str, &[u8])> = vec![
+            (MANIFEST_PATH, manifest),
+            ("icon.png", b"PNG"),
+            ("widgets/now.json", b"{}"),
+            ("settings.schema.json", b"{}"),
+        ];
+        files.extend_from_slice(extra);
+        check(&files)
+    };
+    let wasm: &[u8] = b"\0asm";
+    let named = with_scripts("logic.wasm", &["scripts/a.js", "scripts/b.js"]);
+    let both = [
+        ("logic.wasm", wasm),
+        ("scripts/a.js", b"1"),
+        ("scripts/b.js", b"2"),
+    ];
+    assert_eq!(check_with(&named, &both), Ok(()));
+    // A script the manifest does not name is still refused beside named ones.
+    let stray = [
+        ("logic.wasm", wasm),
+        ("scripts/a.js", b"1"),
+        ("scripts/b.js", b"2"),
+        ("scripts/c.js", b"3"),
+    ];
+    assert!(check_with(&named, &stray).is_err());
+    // A script logic module named as a content script too would run in pages as well.
+    let same = with_scripts("logic.js", &["logic.js"]);
+    let err = check_with(&same, &[("logic.js", b"1")]).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("both the logic module and a content script")
+    );
 }
 
 #[test]

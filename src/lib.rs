@@ -21,6 +21,7 @@ pub mod keyfile;
 pub mod manifest;
 pub mod names;
 pub mod path;
+pub mod pattern;
 pub mod releases;
 pub mod resources;
 pub mod rotation;
