@@ -311,6 +311,80 @@ mod tests {
         assert_eq!(ids.len(), themes.len());
     }
 
+    /// `accent` as it shows over `surface` in `look`, made opaque.
+    fn shown_accent(look: &Look) -> Rgba {
+        let [r, g, b] = look
+            .colour(Colour::Accent)
+            .over(look.colour(Colour::Surface))
+            .map(|c| c.round() as u8);
+        Rgba::rgb(r, g, b)
+    }
+
+    #[test]
+    fn text_on_every_accent_has_body_text_contrast() {
+        for theme in themes().into_iter().map(|t| t.unwrap()) {
+            for variant in Variant::ALL {
+                let own = theme.look(variant);
+                let swatches = ACCENTS.map(|accent| {
+                    let mut tokens = Tokens::new();
+                    tokens
+                        .set(
+                            Token::Colour(Colour::Accent),
+                            Value::Colour(accent.colour(variant)),
+                        )
+                        .unwrap();
+                    (accent.name, own.clone().with(&tokens))
+                });
+                for (name, look) in [("own", own.clone())].into_iter().chain(swatches) {
+                    // WCAG 1.4.3: 4.5:1 for body text; link hints are small text.
+                    let ratio = contrast(look.on_accent(), shown_accent(&look));
+                    assert!(
+                        ratio >= 4.5,
+                        "{} {variant} {name}: {} on {} is {ratio:.2}:1",
+                        theme.id,
+                        look.on_accent(),
+                        shown_accent(&look)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_on_the_accent_is_white_where_white_is_readable() {
+        let white = Rgba::rgb(0xff, 0xff, 0xff);
+        let black = Rgba::rgb(0, 0, 0);
+        // Worked out by hand with WCAG's formulas: `#4f7fd9` has a relative luminance
+        // of 0.218, so white on it is 1.05 / 0.268 = 3.9:1 and black 0.268 / 0.05 = 5.4:1.
+        assert_eq!(default_look(Variant::Dark).on_accent(), black);
+        // `#d9822b` (orange in dark): luminance 0.31, white 2.9:1, black 7.2:1.
+        let mut orange = Tokens::new();
+        orange
+            .set(
+                Token::Colour(Colour::Accent),
+                Value::Colour(Rgba::rgb(0xd9, 0x82, 0x2b)),
+            )
+            .unwrap();
+        assert_eq!(default_look(Variant::Dark).with(&orange).on_accent(), black);
+        // `#1f4fa8`: luminance 0.087, white 1.05 / 0.137 = 7.7:1.
+        let mut navy = Tokens::new();
+        navy.set(
+            Token::Colour(Colour::Accent),
+            Value::Colour(Rgba::rgb(0x1f, 0x4f, 0xa8)),
+        )
+        .unwrap();
+        assert_eq!(default_look(Variant::Light).with(&navy).on_accent(), white);
+        // High contrast keeps white on its accent in both variants.
+        let contrast_theme = themes()
+            .into_iter()
+            .map(|t| t.unwrap())
+            .find(|t| t.id == CONTRAST_ID)
+            .expect("the high contrast theme ships");
+        for variant in Variant::ALL {
+            assert_eq!(contrast_theme.look(variant).on_accent(), white, "{variant}");
+        }
+    }
+
     #[test]
     fn accent_names_are_unique() {
         for (i, a) in ACCENTS.iter().enumerate() {

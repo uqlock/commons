@@ -6,7 +6,7 @@
 //! the interface uses several radii and one scale cannot reproduce them all.
 
 use crate::catalog::{Colour, Curve, Density, Font, Other, Token, Value, Variant};
-use crate::colour::Rgba;
+use crate::colour::{Rgba, contrast};
 use crate::tokens::Tokens;
 
 /// Every token of one variant, resolved.
@@ -88,6 +88,25 @@ impl Look {
 
     pub fn font(&self) -> &Font {
         &self.font
+    }
+
+    /// The colour of text on the accent (`--on-accent`): white where white has 4.5:1
+    /// against the accent as it shows over `surface` (WCAG 1.4.3, body text), black
+    /// otherwise. No theme sets it, so every accent a theme or the user may choose gets
+    /// readable text: against any opaque colour, white or black has at least 4.58:1
+    /// (the square root of 21, where both are equal).
+    pub fn on_accent(&self) -> Rgba {
+        const WHITE: Rgba = Rgba::rgb(0xff, 0xff, 0xff);
+        const BLACK: Rgba = Rgba::rgb(0, 0, 0);
+        let [r, g, b] = self
+            .colour(Colour::Accent)
+            .over(self.colour(Colour::Surface))
+            .map(|c| c.round() as u8);
+        if contrast(WHITE, Rgba::rgb(r, g, b)) >= 4.5 {
+            WHITE
+        } else {
+            BLACK
+        }
     }
 
     /// The value of `token`; `None` for a radius the look leaves to the elements.
