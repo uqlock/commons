@@ -115,6 +115,8 @@ pub enum Setting {
     NewTabPosition,
     /// Where links opened from a tab go: in a group with it, next to it or at the end.
     LinkTabs,
+    /// What a page's request for files shows: the upload menu or the system's chooser.
+    FileChooser,
     /// The list of custom search engines (added, edited or removed).
     SearchEngines,
     RemoteSuggestions,
