@@ -113,6 +113,8 @@ pub enum Setting {
     SidebarSide,
     /// Whether the new tab row is above the tabs or after the last one.
     NewTabPosition,
+    /// Where links opened from a tab go: in a group with it, next to it or at the end.
+    LinkTabs,
     /// The list of custom search engines (added, edited or removed).
     SearchEngines,
     RemoteSuggestions,
