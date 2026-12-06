@@ -15,7 +15,7 @@ use crate::limits::{
     MAX_MENU_ITEMS, MAX_MENU_TITLE, MAX_NAME, MAX_NOTIFY_ACTION_TITLE, MAX_NOTIFY_ACTIONS,
     MAX_NOTIFY_TEXT, MAX_REQUEST_HEADER_BYTES, MAX_REQUEST_HEADERS, MAX_RESPONSE_HEADERS,
     MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL, MAX_SUGGESTION_TITLE,
-    MAX_SUGGESTIONS, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
+    MAX_SUGGESTIONS, MAX_THEME_ID, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
 };
 use crate::names::{CapabilityName, IconName, InstanceKey, Key, StorageKey, Token, WidgetId};
 use crate::text::{List, Text, is_plain};
@@ -241,6 +241,10 @@ pub enum PluginRequest {
         tab: TabId,
         gesture: Token,
     },
+    /// Switches the browser to one of the plugin's own themes, by its id.
+    ThemeApply {
+        theme: Text<MAX_THEME_ID>,
+    },
     /// Rows answering the `omnibox_input` numbered `input`.
     OmniboxSuggestions {
         input: u32,
@@ -306,6 +310,7 @@ kinds! {
         ShieldPage = "shield_page",
         ClipboardWrite = "clipboard_write",
         PageSnapshot = "page_snapshot",
+        ThemeApply = "theme_apply",
         OmniboxSuggestions = "omnibox_suggestions",
         NetFetch = "net_fetch",
         NetCancel = "net_cancel",
@@ -638,6 +643,7 @@ impl PluginRequest {
             PluginRequest::ShieldPage { .. } => RequestKind::ShieldPage,
             PluginRequest::ClipboardWrite { .. } => RequestKind::ClipboardWrite,
             PluginRequest::PageSnapshot { .. } => RequestKind::PageSnapshot,
+            PluginRequest::ThemeApply { .. } => RequestKind::ThemeApply,
             PluginRequest::OmniboxSuggestions { .. } => RequestKind::OmniboxSuggestions,
             PluginRequest::NetFetch { .. } => RequestKind::NetFetch,
             PluginRequest::NetCancel { .. } => RequestKind::NetCancel,
@@ -724,6 +730,22 @@ impl PluginRequest {
                 }
                 text.as_ref()
                     .map_or(Ok(()), |t| plain(t, "history text is not plain text"))
+            }
+            PluginRequest::ThemeApply { theme } => {
+                // The theme crate's id form (reverse-DNS, lowercase); whether the theme
+                // is the plugin's own and installed is the browser's to check.
+                let labels: Vec<&str> = theme.split('.').collect();
+                let well_formed = labels.len() >= 2
+                    && labels.iter().all(|label| {
+                        !label.is_empty()
+                            && label
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    });
+                if !well_formed {
+                    return Err(invalid("theme id is not a reverse-DNS name"));
+                }
+                Ok(())
             }
             PluginRequest::OmniboxSuggestions { rows, .. } => {
                 for row in rows.iter() {
@@ -1449,6 +1471,38 @@ mod tests {
             limit: 1,
         };
         assert_eq!(code(&history), Some(ErrorCode::Invalid));
+    }
+
+    #[test]
+    fn theme_ids_must_have_the_theme_crates_form() {
+        let apply = |id: &str| PluginRequest::ThemeApply { theme: text(id) };
+        for good in [
+            "org.example.dusk",
+            "org.example.e2e-night",
+            "a.b",
+            "org.example.v2",
+        ] {
+            assert_eq!(code(&apply(good)), None, "{good:?}");
+        }
+        for bad in [
+            "",
+            "dusk",
+            "org..example",
+            ".org.example",
+            "org.example.",
+            "Org.Example.Dusk",
+            "org.example.dusk night",
+            "org.example/dusk",
+            "org.example.d\u{fc}sk",
+            "org.example.dusk\n",
+            "org.example.\u{202E}dusk",
+        ] {
+            assert_eq!(code(&apply(bad)), Some(ErrorCode::Invalid), "{bad:?}");
+        }
+        assert!(!parses(
+            json!({"req": "theme_apply", "theme": "a.".repeat(65)})
+        ));
+        assert!(!parses(json!({"req": "theme_apply"})));
     }
 
     #[test]

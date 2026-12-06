@@ -145,6 +145,8 @@ pub const MAX_SUGGESTION_TITLE: usize = 80;
 pub const MAX_SUGGESTION_DETAIL: usize = 120;
 /// Longest keyword-mode address-bar text sent to a plugin. Not documented.
 pub const MAX_OMNIBOX_TEXT: usize = 2_048;
+/// Longest theme id in `theme_apply`: the theme crate's longest id (`theme::ID_LEN`).
+pub const MAX_THEME_ID: usize = 128;
 /// Longest clipboard text, in characters: 16,384 characters are at most 64 KiB of
 /// UTF-8 (host-api, section 3.2: at most 64 KiB).
 pub const MAX_CLIPBOARD_TEXT: usize = 16_384;

@@ -241,6 +241,9 @@ pub fn requests() -> Vec<PluginRequest> {
             tab: 7,
             gesture: token(),
         },
+        R::ThemeApply {
+            theme: text("org.example.dusk.night"),
+        },
         R::OmniboxSuggestions {
             input: 4,
             rows: list(vec![
