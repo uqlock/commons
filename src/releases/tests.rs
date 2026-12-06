@@ -676,3 +676,116 @@ fn what_is_seen_round_trips_as_json() {
     assert_eq!(serde_json::from_str::<Seen>(&text).unwrap(), seen);
     assert!(serde_json::from_str::<Seen>(r#"{"serial":1,"sha256":"00","delegation":1}"#).is_err());
 }
+
+/// `image` followed by the trailer embedding `manifest()` signed by `key()`.
+fn embedded_file(image: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let bytes = manifest().to_json();
+    let signature = sign(&bytes, &key());
+    let mut file = image.to_vec();
+    file.extend(embedded_trailer(&bytes, &signature).unwrap());
+    (file, bytes)
+}
+
+fn tail_of(file: &[u8]) -> &[u8] {
+    &file[file.len() - embedded_tail_len(file.len() as u64)..]
+}
+
+#[test]
+fn an_embedded_manifest_is_found_after_the_image_and_opens() {
+    let image = b"\x7fELF and a file system image".repeat(20_000);
+    let (file, bytes) = embedded_file(&image);
+    assert!(file.len() > MAX_EMBEDDED_TRAILER);
+    let found = split_embedded(file.len() as u64, tail_of(&file))
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.image_len, image.len() as u64);
+    assert_eq!(found.manifest, bytes.as_slice());
+    let opened = open(found.manifest, found.signature, &root().public_key()).unwrap();
+    assert_eq!(opened, manifest());
+    // A short file: the tail is the whole file.
+    let (small, _) = embedded_file(b"x");
+    assert_eq!(embedded_tail_len(small.len() as u64), small.len());
+    let found = split_embedded(small.len() as u64, &small).unwrap().unwrap();
+    assert_eq!(found.image_len, 1);
+}
+
+#[test]
+fn a_file_without_the_magic_has_no_embedded_manifest() {
+    let file = vec![7u8; 5000];
+    assert_eq!(split_embedded(5000, &file).unwrap(), None);
+    assert_eq!(split_embedded(0, &[]).unwrap(), None);
+    // The magic with one byte changed.
+    let (mut file, _) = embedded_file(b"image");
+    let last = file.len() - 1;
+    file[last] ^= 1;
+    assert_eq!(split_embedded(file.len() as u64, &file).unwrap(), None);
+}
+
+#[test]
+fn hostile_trailers_are_refused() {
+    let (file, bytes) = embedded_file(b"image");
+    let len_at = file.len() - EMBEDDED_MAGIC.len() - 4;
+    let with_length = |length: u32| {
+        let mut f = file.clone();
+        f[len_at..len_at + 4].copy_from_slice(&length.to_be_bytes());
+        f
+    };
+    for (length, why) in [
+        (0, "not 1 to"),
+        (MAX_MANIFEST as u32 + 1, "not 1 to"),
+        (u32::MAX, "not 1 to"),
+        // Longer than what precedes the signature.
+        (bytes.len() as u32 + 6, "cut short"),
+        // Exactly the bytes before the signature: no image is left.
+        (bytes.len() as u32 + 5, "nothing else"),
+    ] {
+        let f = with_length(length);
+        let error = split_embedded(f.len() as u64, &f).unwrap_err().to_string();
+        assert!(error.contains(why), "{length}: {error}");
+    }
+    // The magic and a length with nothing before them.
+    let mut bare = 9u32.to_be_bytes().to_vec();
+    bare.extend_from_slice(EMBEDDED_MAGIC);
+    let error = split_embedded(bare.len() as u64, &bare)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cut short"), "{error}");
+    let error = split_embedded(EMBEDDED_MAGIC.len() as u64, EMBEDDED_MAGIC)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cut short"), "{error}");
+    // A tail that is not the file's last bytes as asked.
+    let error = split_embedded(file.len() as u64 + 1, &file)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not the last"), "{error}");
+    // A manifest too long to embed, or empty.
+    assert_eq!(
+        embedded_trailer(&vec![b' '; MAX_MANIFEST + 1], &[0; 64]),
+        None
+    );
+    assert_eq!(embedded_trailer(&[], &[0; 64]), None);
+}
+
+#[test]
+fn a_changed_embedded_manifest_or_signature_does_not_open() {
+    let (file, _) = embedded_file(b"image");
+    let found = split_embedded(file.len() as u64, &file).unwrap().unwrap();
+    let mut manifest_bytes = found.manifest.to_vec();
+    let at = manifest_bytes.iter().position(|&b| b == b'4').unwrap();
+    manifest_bytes[at] = b'5';
+    assert!(open(&manifest_bytes, found.signature, &root().public_key()).is_err());
+    let mut signature = *found.signature;
+    signature[0] ^= 1;
+    assert!(open(found.manifest, &signature, &root().public_key()).is_err());
+}
+
+#[test]
+fn the_release_of_an_artifact_is_found_by_kind_size_and_hash() {
+    let m = manifest();
+    let r = m.release_of(Kind::Deb, 98_765_432, &[2; 32]).unwrap();
+    assert_eq!(r.version, version("1.3.0"));
+    assert_eq!(m.release_of(Kind::Deb, 98_765_433, &[2; 32]), None);
+    assert_eq!(m.release_of(Kind::Deb, 98_765_432, &[1; 32]), None);
+    assert_eq!(m.release_of(Kind::Tarball, 98_765_432, &[2; 32]), None);
+}

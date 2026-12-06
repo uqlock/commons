@@ -733,6 +733,16 @@ impl Manifest {
         &self.releases[0]
     }
 
+    /// The release that lists a `kind` file of exactly `size` bytes and SHA-256
+    /// `sha256`; `None` when no release does.
+    pub fn release_of(&self, kind: Kind, size: u64, sha256: &[u8; 32]) -> Option<&Release> {
+        self.releases.iter().find(|r| {
+            r.artifacts
+                .iter()
+                .any(|a| a.kind == kind && a.size == size && a.sha256 == *sha256)
+        })
+    }
+
     /// What the manifest means for a copy whose version is `running`: up to date when
     /// it is the newest release or newer (a pre-release of a later version, or a
     /// build the manifest does not list yet); otherwise a newer release exists, and is
@@ -802,6 +812,100 @@ pub fn parse_delegation_file(bytes: &[u8]) -> Result<(PublicKey, Delegation), Ma
 /// detached signature.
 pub fn sign(manifest: &[u8], key: &SigningKey) -> [u8; SIGNATURE_LEN] {
     key.sign(RELEASES_DOMAIN, &[manifest])
+}
+
+/// The bytes that end a file carrying an embedded manifest ([`embedded_trailer`]). Like
+/// the signature domains, the string names this format and no other.
+pub const EMBEDDED_MAGIC: &[u8; 28] = b"browser release embedded v1\0";
+
+/// Largest trailer [`split_embedded`] reads: a manifest, its signature, its length and
+/// [`EMBEDDED_MAGIC`].
+pub const MAX_EMBEDDED_TRAILER: usize = MAX_MANIFEST + SIGNATURE_LEN + 4 + EMBEDDED_MAGIC.len();
+
+/// A signed manifest appended to a release file, as [`split_embedded`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Embedded<'a> {
+    /// The length of the file before the trailer: the image the manifest's artifact
+    /// describes.
+    pub image_len: u64,
+    pub manifest: &'a [u8],
+    pub signature: &'a [u8; SIGNATURE_LEN],
+}
+
+/// The trailer that embeds `manifest` and its release-key `signature` in a release
+/// file: the manifest, the signature, the manifest's length (4 bytes, big-endian) and
+/// [`EMBEDDED_MAGIC`]. An AppImage carries one after its file system image, which the
+/// AppImage runtime never reads past, so that a root-owned installer can check a file
+/// it was handed before parsing it (ADR 0056). The manifest's `appimage` artifact gives
+/// the size and SHA-256 of the file *without* the trailer: a file cannot carry a
+/// manifest naming its own hash.
+///
+/// Returns `None` for a manifest longer than [`MAX_MANIFEST`], which no reader accepts.
+pub fn embedded_trailer(manifest: &[u8], signature: &[u8; SIGNATURE_LEN]) -> Option<Vec<u8>> {
+    if manifest.is_empty() || manifest.len() > MAX_MANIFEST {
+        return None;
+    }
+    let length = u32::try_from(manifest.len()).ok()?;
+    let mut out = Vec::with_capacity(manifest.len() + SIGNATURE_LEN + 4 + EMBEDDED_MAGIC.len());
+    out.extend_from_slice(manifest);
+    out.extend_from_slice(signature);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(EMBEDDED_MAGIC);
+    Some(out)
+}
+
+/// How many bytes from the end of a file of `file_len` bytes [`split_embedded`] needs.
+pub fn embedded_tail_len(file_len: u64) -> usize {
+    usize::try_from(file_len)
+        .unwrap_or(usize::MAX)
+        .min(MAX_EMBEDDED_TRAILER)
+}
+
+/// Finds the embedded manifest at the end of a file of `file_len` bytes, given its last
+/// [`embedded_tail_len`] bytes. `Ok(None)` when the file does not end in
+/// [`EMBEDDED_MAGIC`]. The manifest is neither parsed nor verified here ([`open`] does
+/// both), and the image before it is not checked.
+pub fn split_embedded(file_len: u64, tail: &[u8]) -> Result<Option<Embedded<'_>>, ManifestError> {
+    let expected = embedded_tail_len(file_len);
+    if tail.len() != expected {
+        return Err(error(format!(
+            "the end of the file is {} bytes, not the last {expected}",
+            tail.len()
+        )));
+    }
+    let Some(rest) = tail.strip_suffix(EMBEDDED_MAGIC.as_slice()) else {
+        return Ok(None);
+    };
+    let Some((rest, length)) = rest.split_last_chunk::<4>() else {
+        return Err(error("the embedded manifest's trailer is cut short"));
+    };
+    let length = u32::from_be_bytes(*length) as usize;
+    if length == 0 || length > MAX_MANIFEST {
+        return Err(error(format!(
+            "the embedded manifest is {length} bytes, not 1 to {MAX_MANIFEST}"
+        )));
+    }
+    let Some((rest, signature)) = rest.split_last_chunk::<SIGNATURE_LEN>() else {
+        return Err(error("the embedded manifest's signature is cut short"));
+    };
+    if rest.len() < length {
+        return Err(error("the embedded manifest is cut short"));
+    }
+    let manifest = &rest[rest.len() - length..];
+    let trailer = (length + SIGNATURE_LEN + 4 + EMBEDDED_MAGIC.len()) as u64;
+    // `tail` is at most `file_len` bytes and holds the whole trailer, so this cannot
+    // underflow.
+    let image_len = file_len - trailer;
+    if image_len == 0 {
+        return Err(error(
+            "the file holds an embedded manifest and nothing else",
+        ));
+    }
+    Ok(Some(Embedded {
+        image_len,
+        manifest,
+        signature,
+    }))
 }
 
 /// Checks a manifest from the network against `root`, the root key compiled into the

@@ -9,11 +9,13 @@
 //!
 //! The same signing rules also cover two files that are not plugins': the manifest of
 //! reviewed uBlock Origin versions whose scriptlets the browser accepts ([`resources`]),
-//! and the manifest of the browser's own releases ([`releases`]).
+//! and the manifest of the browser's own releases ([`releases`]), with the formats of
+//! the configuration and state an AppImage installation keeps ([`installation`]).
 
 pub mod container;
 mod host;
 pub mod index;
+pub mod installation;
 pub mod key;
 pub mod keyfile;
 pub mod manifest;
