@@ -3,4 +3,4 @@
 /**
  * A widget size (widgets, section 2).
  */
-export type SizeClass = "icon" | "chip" | "row" | "s" | "m" | "l" | "panel" | "1x1" | "2x1" | "2x2" | "float-s" | "float-m";
+export type SizeClass = "icon" | "chip" | "row" | "s" | "m" | "l" | "panel" | "1x1" | "2x1" | "2x2" | "float-s" | "float-m" | "page";

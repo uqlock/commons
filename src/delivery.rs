@@ -344,6 +344,9 @@ pub enum SizeClass {
     FloatSmall,
     #[serde(rename = "float-m")]
     FloatMedium,
+    /// The whole new tab page, drawn by the plugin that replaces it.
+    #[serde(rename = "page")]
+    Page,
 }
 
 /// What an instance may do and how the browser looks, passed to `nl_start`
