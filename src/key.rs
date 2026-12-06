@@ -108,8 +108,10 @@ impl PublicKey {
     }
 
     /// Checks `signature` over `domain` followed by `message`, strictly: the scalar must
-    /// be canonical and the commitment of large order.
-    pub(crate) fn verify(
+    /// be canonical and the commitment of large order. Each kind of signed message has
+    /// its own `domain` (ending with a zero byte), so a signature over one kind cannot
+    /// be passed off as another.
+    pub fn verify(
         &self,
         domain: &[u8],
         message: &[&[u8]],
@@ -206,8 +208,8 @@ impl SigningKey {
         PublicKey(self.0.verifying_key().to_bytes())
     }
 
-    /// Signs `domain` followed by `message`.
-    pub(crate) fn sign(&self, domain: &[u8], message: &[&[u8]]) -> [u8; SIGNATURE_LEN] {
+    /// Signs `domain` followed by `message`; see [`PublicKey::verify`] for `domain`.
+    pub fn sign(&self, domain: &[u8], message: &[&[u8]]) -> [u8; SIGNATURE_LEN] {
         self.0.sign(&signed_message(domain, message)).to_bytes()
     }
 }
