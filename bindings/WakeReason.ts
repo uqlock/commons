@@ -3,4 +3,4 @@
 /**
  * What loaded an unloaded plugin (process-model, section 5.1).
  */
-export type WakeReason = "event" | "command" | "component_action" | "timer" | "data" | "automation" | "widget";
+export type WakeReason = "event" | "command" | "component_action" | "timer" | "data" | "automation" | "page_message" | "widget";

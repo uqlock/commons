@@ -241,6 +241,14 @@ pub fn requests() -> Vec<PluginRequest> {
             tab: 7,
             gesture: token(),
         },
+        R::ThemeApply {
+            theme: text("org.example.dusk.night"),
+        },
+        R::PagePost {
+            tab: 7,
+            frame: Some(text("8E3C1F0A9B2D4E5F6A7B8C9D0E1F2A3B")),
+            data: text("{\"words\":12}"),
+        },
         R::OmniboxSuggestions {
             input: 4,
             rows: list(vec![
@@ -391,6 +399,12 @@ pub fn deliveries() -> Vec<Delivery> {
         Delivery::OmniboxInput {
             input: 4,
             text: text("weather oslo"),
+        },
+        Delivery::PageMessage {
+            tab: 7,
+            frame: text("8E3C1F0A9B2D4E5F6A7B8C9D0E1F2A3B"),
+            origin: text("https://mail.example"),
+            data: text("{\"selected\":\"bonjour\"}"),
         },
         Delivery::Automation {
             session: token(),

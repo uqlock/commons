@@ -3,4 +3,4 @@
 /**
  * The kind of a [`Delivery`], as `trap` and `busy` messages name it.
  */
-export type DeliveryKind = "events" | "reply" | "command" | "component_action" | "timer" | "data" | "modal_closed" | "net_chunk" | "omnibox_input" | "automation" | "widget" | "config_changed" | "grants_changed";
+export type DeliveryKind = "events" | "reply" | "command" | "component_action" | "timer" | "data" | "modal_closed" | "net_chunk" | "omnibox_input" | "page_message" | "automation" | "widget" | "config_changed" | "grants_changed";
