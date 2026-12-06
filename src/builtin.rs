@@ -112,11 +112,16 @@ pub fn default_look(variant: Variant) -> Look {
 }
 
 /// The theme files of the other built-in themes, in the order the settings show them.
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     include_str!("../themes/fjord.json"),
     include_str!("../themes/ember.json"),
     include_str!("../themes/moss.json"),
+    include_str!("../themes/contrast.json"),
 ];
+
+/// The id of the high contrast theme, which the browser uses in place of the chosen one
+/// while the system asks for more contrast (`prefers-contrast: more`, forced colours).
+pub const CONTRAST_ID: &str = "builtin.contrast";
 
 /// The default theme as a [`Theme`]: no tokens of its own over the default looks.
 pub fn default_theme() -> Theme {
@@ -206,8 +211,50 @@ pub const ACCENTS: [Accent; 6] = [
 mod tests {
     use super::*;
     use crate::catalog::{Token, Value};
+    use crate::colour::contrast;
     use crate::rules::check_all;
     use crate::tokens::Tokens;
+
+    #[test]
+    fn the_high_contrast_theme_goes_beyond_the_rules() {
+        let theme = themes()
+            .into_iter()
+            .map(|t| t.unwrap())
+            .find(|t| t.id == CONTRAST_ID)
+            .expect("the high contrast theme ships");
+        let white = Rgba::rgb(0xff, 0xff, 0xff);
+        for variant in Variant::ALL {
+            let look = theme.look(variant);
+            for ground in [Colour::Ground, Colour::Surface] {
+                let ground = look.colour(ground);
+                // Body and secondary text reach WCAG's enhanced contrast (1.4.6, 7:1),
+                // the third and fourth levels its minimum for body text (4.5:1).
+                for (text, min) in [
+                    (Colour::Text, 7.0),
+                    (Colour::Text2, 7.0),
+                    (Colour::Text3, 4.5),
+                    (Colour::Text4, 4.5),
+                ] {
+                    let ratio = contrast(look.colour(text), ground);
+                    assert!(ratio >= min, "{variant} {} {ratio}", text.name());
+                }
+                // The focus ring and the verdicts stand out by 3:1 from both grounds.
+                for signal in [
+                    Colour::Focus,
+                    Colour::Hairline,
+                    Colour::Good,
+                    Colour::Warn,
+                    Colour::Bad,
+                ] {
+                    let ratio = contrast(look.colour(signal), ground);
+                    assert!(ratio >= 3.0, "{variant} {} {ratio}", signal.name());
+                }
+            }
+            // The interface writes white on the accent (`--on-accent`).
+            let ratio = contrast(white, look.colour(Colour::Accent));
+            assert!(ratio >= 4.5, "{variant} white on accent {ratio}");
+        }
+    }
 
     #[test]
     fn the_default_look_has_the_values_of_the_style_sheets() {
