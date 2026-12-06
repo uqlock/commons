@@ -1025,6 +1025,10 @@ fn with_needs(manifest: Value, name: &str) -> Value {
     let mut manifest = manifest;
     match name {
         AUTOMATION => manifest["scopes"] = json!({ "automation": { "sites": ["*"] } }),
+        "omnibox.keyword" => {
+            manifest["logic"] = json!({ "module": "l.wasm" });
+            manifest["contributes"] = json!({ "omnibox": { "keyword": "wiki" } });
+        }
         "shield.lists" => {
             manifest["logic"] = json!({ "module": "l.wasm" });
             manifest["contributes"] =
@@ -1708,10 +1712,11 @@ enum Kind {
     FilterLists,
     RuleResources,
     ContentScripts,
+    Omnibox,
 }
 
 impl Kind {
-    const ALL: [Kind; 10] = [
+    const ALL: [Kind; 11] = [
         Kind::Commands,
         Kind::Widgets,
         Kind::DataSources,
@@ -1722,6 +1727,7 @@ impl Kind {
         Kind::FilterLists,
         Kind::RuleResources,
         Kind::ContentScripts,
+        Kind::Omnibox,
     ];
 
     /// How many contributions of this kind a parsed manifest holds. The destructuring
@@ -1739,6 +1745,7 @@ impl Kind {
             filter_lists,
             rule_resources,
             content_scripts,
+            omnibox,
         } = contributes;
         match self {
             Kind::Commands => commands.len(),
@@ -1751,6 +1758,7 @@ impl Kind {
             Kind::FilterLists => filter_lists.len(),
             Kind::RuleResources => rule_resources.len(),
             Kind::ContentScripts => content_scripts.len(),
+            Kind::Omnibox => usize::from(omnibox.is_some()),
         }
     }
 
@@ -1767,6 +1775,7 @@ impl Kind {
             Kind::FilterLists => "filter_lists",
             Kind::RuleResources => "rule_resources",
             Kind::ContentScripts => "content_scripts",
+            Kind::Omnibox => "omnibox",
         }
     }
 
@@ -1787,6 +1796,10 @@ impl Kind {
             Kind::ContentScripts => {
                 base["logic"] = json!({ "module": "l.wasm" });
                 base["capabilities"] = json!({ "required": ["page.styles"] });
+            }
+            Kind::Omnibox => {
+                base["logic"] = json!({ "module": "l.wasm" });
+                base["capabilities"] = json!({ "optional": ["omnibox.keyword"] });
             }
             _ => {}
         }
@@ -1822,6 +1835,7 @@ impl Kind {
             Kind::ContentScripts => json!({
                 "content_scripts": [{ "matches": ["https://*.example.org/*"], "css": ["s.css"] }]
             }),
+            Kind::Omnibox => json!({ "omnibox": { "keyword": "wiki-2go" } }),
         };
         with(&self.base(), "/contributes", contributes)
     }
@@ -2164,6 +2178,36 @@ impl Kind {
                     "contributes.content_scripts[0]",
                 ),
             ],
+            Kind::Omnibox => {
+                let keyword = "/contributes/omnibox/keyword";
+                let field = "contributes.omnibox.keyword";
+                let mut cases: Vec<(&'static str, Value, &'static str)> = [
+                    "",
+                    "Wiki",
+                    "WIKI",
+                    "wiki ",
+                    " wiki",
+                    "wi ki",
+                    "wi\tki",
+                    "wiki\u{0}",
+                    "-wiki",
+                    "wiki-",
+                    ".wiki",
+                    "wiki.",
+                    "wi_ki",
+                    "wi/ki",
+                    "wi.ki",
+                    "example.org",
+                    "w\u{0456}ki",
+                    "\u{FF57}iki",
+                    "wiki\u{200B}",
+                ]
+                .into_iter()
+                .map(|bad| (keyword, json!(bad), field))
+                .collect();
+                cases.push((keyword, json!("a".repeat(MAX_KEYWORD + 1)), field));
+                cases
+            }
         }
     }
 }
@@ -2274,6 +2318,7 @@ fn every_contribution_kind_refuses_unknown_and_null_fields() {
         let valid = kind.valid();
         let pointer = match kind {
             Kind::Settings => "/contributes/settings".to_string(),
+            Kind::Omnibox => "/contributes/omnibox".to_string(),
             _ => format!("/contributes/{}/0", kind.field()),
         };
         refused_at(
@@ -2318,7 +2363,7 @@ fn many(kind: Kind, count: usize) -> Value {
             Kind::ContentScripts => json!({
                 "matches": [format!("https://s{i}.example.org/*")], "css": ["s.css"]
             }),
-            Kind::Settings => unreachable!(),
+            Kind::Settings | Kind::Omnibox => unreachable!(),
         })
         .collect();
     let mut contributes = json!({ "commands": commands });
@@ -2339,8 +2384,8 @@ fn every_contribution_list_has_its_limit() {
             Kind::FilterLists => MAX_FILTER_LISTS,
             Kind::RuleResources => MAX_RULE_RESOURCES,
             Kind::ContentScripts => MAX_CONTENT_SCRIPTS,
-            // One settings schema per plugin: an object, not a list.
-            Kind::Settings => continue,
+            // One settings schema and one keyword per plugin: objects, not lists.
+            Kind::Settings | Kind::Omnibox => continue,
         };
         let manifest = check(&many(kind, max)).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
         assert_eq!(kind.count(&manifest.contributes), max);

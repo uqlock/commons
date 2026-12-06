@@ -111,6 +111,10 @@ const SHIELD_LISTS: &str = "shield.lists";
 const PAGE_STYLES: &str = "page.styles";
 const PAGE_SCRIPTS: &str = "page.scripts";
 const PAGE_SCRIPTS_MAIN: &str = "page.scripts.main";
+/// The capability an address-bar keyword needs.
+const OMNIBOX_KEYWORD: &str = "omnibox.keyword";
+/// Longest address-bar keyword.
+pub const MAX_KEYWORD: usize = 32;
 /// Prefix of capabilities that allow HTTPS to one host.
 const NET_PREFIX: &str = "net:";
 /// The capability for hosts the user enters in the plugin's settings. It is in the
@@ -273,6 +277,7 @@ impl Manifest {
             && c.filter_lists.is_empty()
             && c.rule_resources.is_empty()
             && c.content_scripts.is_empty()
+            && c.omnibox.is_none()
     }
 }
 
@@ -386,6 +391,18 @@ pub struct Contributions {
     /// Style sheets and scripts for the pages their match patterns name, in Chrome's
     /// `content_scripts` shape (ADR 0035).
     pub content_scripts: Vec<ContentScript>,
+    /// The address-bar keyword whose following text goes to the plugin, as Chrome's
+    /// `omnibox.keyword`.
+    pub omnibox: Option<OmniboxContribution>,
+}
+
+/// An address-bar keyword: typing it and a space puts the address bar in the plugin's
+/// keyword mode (widgets, section 3.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmniboxContribution {
+    /// 1 to [`MAX_KEYWORD`] characters: lowercase ASCII letters and digits, and `-`
+    /// between them; never a `.`, so that it cannot shadow a host name.
+    pub keyword: String,
 }
 
 /// Style sheets and scripts for the pages that match, as Chrome's `content_scripts`
@@ -646,6 +663,14 @@ mod raw {
         pub rule_resources: Vec<RulesRef>,
         #[serde(default)]
         pub content_scripts: Vec<ContentScript>,
+        #[serde(default, deserialize_with = "present")]
+        pub omnibox: Option<Omnibox>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Omnibox {
+        pub keyword: String,
     }
 
     #[derive(Deserialize)]
@@ -1064,6 +1089,11 @@ impl Checker<'_> {
                     .any(|c| c.world == World::Main),
                 PAGE_SCRIPTS_MAIN,
             ),
+            (
+                "contributes.omnibox",
+                contributes.omnibox.is_some(),
+                OMNIBOX_KEYWORD,
+            ),
         ] {
             if present && !listed(capability) {
                 return Err(ManifestError::new(
@@ -1380,6 +1410,15 @@ impl Checker<'_> {
             list_contributions("rule_resources", &rules, FileKind::Json, MAX_RULE_RESOURCES)?;
 
         let content_scripts = content_scripts(&raw.content_scripts)?;
+        let omnibox = match &raw.omnibox {
+            Some(omnibox) => Some(OmniboxContribution {
+                keyword: at(
+                    "contributes.omnibox.keyword",
+                    check_keyword(&omnibox.keyword),
+                )?,
+            }),
+            None => None,
+        };
 
         at_most("contributes.menus", &raw.menus, MAX_MENUS)?;
         let mut menus = Vec::new();
@@ -1531,6 +1570,7 @@ impl Checker<'_> {
             filter_lists,
             rule_resources,
             content_scripts,
+            omnibox,
         })
     }
 
@@ -1609,6 +1649,26 @@ fn scope(
 
 /// A site scope: `["*"]` alone, or 1 to [`MAX_SITES`] distinct hosts and `*.` suffixes.
 /// The content script entries of `raw`, checked.
+/// Checks an address-bar keyword: what the user types before a space, so letters and
+/// digits only, with `-` between them (no `.`, `:` or `/`, as for search engine
+/// keywords, so that it never shadows a host name, a scheme or a path); capitals and
+/// other scripts are refused rather than folded, so that the keyword shown is the one
+/// typed.
+fn check_keyword(keyword: &str) -> Result<String, String> {
+    if keyword.is_empty() || keyword.len() > MAX_KEYWORD {
+        return Err(format!("is not 1 to {MAX_KEYWORD} characters"));
+    }
+    let bytes = keyword.as_bytes();
+    let plain = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !bytes.iter().all(|b| plain(b) || *b == b'-')
+        || !bytes.first().is_some_and(plain)
+        || !bytes.last().is_some_and(plain)
+    {
+        return Err("is not lowercase ASCII letters and digits with - between them".to_string());
+    }
+    Ok(keyword.to_string())
+}
+
 fn content_scripts(raw: &[raw::ContentScript]) -> Result<Vec<ContentScript>, ManifestError> {
     at_most("contributes.content_scripts", raw, MAX_CONTENT_SCRIPTS)?;
     let patterns = |field: &str, raw: &[String]| -> Result<Vec<MatchPattern>, ManifestError> {
