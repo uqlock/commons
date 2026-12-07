@@ -1,0 +1,31 @@
+# Fuzz targets for the plugin protocol's decoders, run with `cargo +nightly fuzz run
+# <target>` from this directory. Development only: never part of the browser.
+#
+# A workspace of its own: the browser's workspace lists `crates/ipc` as a member, and
+# Cargo treats everything under a member's directory as part of that workspace whatever
+# its `exclude` says, so an `exclude` there cannot keep this crate out.
+[workspace]
+
+[package]
+name = "ipc-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# The rust-fuzz project's binding to LLVM's libFuzzer (MIT OR Apache-2.0, and NCSA
+# for the bundled libFuzzer runtime), which `cargo fuzz` builds targets against.
+libfuzzer-sys = "=0.4.13"
+ipc = { path = ".." }
+serde_json = "1"
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
