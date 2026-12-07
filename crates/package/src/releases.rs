@@ -99,18 +99,32 @@ fn error(why: impl Into<String>) -> ManifestError {
     ManifestError(why.into())
 }
 
-/// Which releases a manifest lists. Only `stable` exists.
+/// Which releases a manifest lists. Each channel has a manifest of its own, at an
+/// address of its own; a copy following one channel refuses another's manifest
+/// ([`check_fresh`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Stable,
+    Beta,
+    Nightly,
 }
+
+/// Every channel, in the order of their names in messages.
+pub const CHANNELS: [Channel; 3] = [Channel::Stable, Channel::Beta, Channel::Nightly];
 
 impl Channel {
     /// The channel's name in the manifest.
     pub fn name(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
+            Channel::Beta => "beta",
+            Channel::Nightly => "nightly",
         }
+    }
+
+    /// The channel named `name` exactly (lowercase), or `None`.
+    pub fn from_name(name: &str) -> Option<Channel> {
+        CHANNELS.into_iter().find(|c| c.name() == name)
     }
 }
 
@@ -573,12 +587,16 @@ fn check(raw: raw::Manifest) -> Result<Manifest, ManifestError> {
             ),
         ));
     }
-    let channel = match raw.channel.as_str() {
-        "stable" => Channel::Stable,
-        other => {
-            return Err(field("channel", format!("is {}, not stable", quote(other))));
-        }
-    };
+    let channel = Channel::from_name(&raw.channel).ok_or_else(|| {
+        field(
+            "channel",
+            format!(
+                "is {}, not one of {}",
+                quote(&raw.channel),
+                CHANNELS.map(Channel::name).join(", ")
+            ),
+        )
+    })?;
     let arch = Arch::from_name(&raw.arch).ok_or_else(|| {
         field(
             "arch",
@@ -936,7 +954,9 @@ pub fn open(bytes: &[u8], signature: &[u8], root: &PublicKey) -> Result<Manifest
 }
 
 /// Checks that an opened manifest applies to this copy and is current at `now`: for
-/// `arch`; neither it nor its delegation expired; the delegation not running more than
+/// `arch` and the `channel` the copy follows (every channel's manifest is signed by the
+/// same keys, so a host could otherwise serve a nightly manifest where a stable one is
+/// expected); neither it nor its delegation expired; the delegation not running more than
 /// [`MAX_DELEGATION_LIFETIME`]; and not older than the `last` one accepted (a lower
 /// delegation serial, a lower serial, or the same serial with other bytes; `sha256` is
 /// this manifest's).
@@ -945,6 +965,7 @@ pub fn check_fresh(
     sha256: &[u8; 32],
     last: Option<&Seen>,
     arch: Arch,
+    channel: Channel,
     now: i64,
 ) -> Result<(), ManifestError> {
     if manifest.arch != arch {
@@ -952,6 +973,13 @@ pub fn check_fresh(
             "the manifest is for {}, and this copy is {}",
             manifest.arch.name(),
             arch.name()
+        )));
+    }
+    if manifest.channel != channel {
+        return Err(error(format!(
+            "the manifest is for the {} channel, and this copy follows {}",
+            manifest.channel.name(),
+            channel.name()
         )));
     }
     if manifest.expires <= now {

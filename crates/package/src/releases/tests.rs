@@ -261,8 +261,14 @@ fn refuses_hostile_fields() {
             Box::new(|t| t["releases"][0]["notes"] = json!(null)),
             "null",
         ),
-        (Box::new(|t| t["channel"] = json!("Stable")), "not stable"),
-        (Box::new(|t| t["channel"] = json!("beta")), "not stable"),
+        (
+            Box::new(|t| t["channel"] = json!("Stable")),
+            "not one of stable, beta, nightly",
+        ),
+        (
+            Box::new(|t| t["channel"] = json!("dev")),
+            "not one of stable, beta, nightly",
+        ),
         (Box::new(|t| t["releases"] = json!([])), "0 releases"),
         (
             Box::new(|t| t["expires"] = json!("2026-12-15T00:00:01Z")),
@@ -609,7 +615,7 @@ fn freshness_refuses_expired_and_rolled_back_manifests() {
     let sha = [9; 32];
     let now = now();
     let fresh = |m: &Manifest, sha: &[u8; 32], last: Option<&Seen>, now: i64| {
-        check_fresh(m, sha, last, Arch::X86_64, now)
+        check_fresh(m, sha, last, Arch::X86_64, Channel::Stable, now)
     };
     assert_eq!(fresh(&m, &sha, None, now), Ok(()));
     assert!(fresh(&m, &sha, None, m.expires).is_err());
@@ -646,7 +652,15 @@ fn a_newer_delegation_revokes_the_older_ones() {
         sha256: [5; 32],
         delegation: 3,
     };
-    let error = check_fresh(&manifest(), &sha, Some(&seen), Arch::X86_64, now()).unwrap_err();
+    let error = check_fresh(
+        &manifest(),
+        &sha,
+        Some(&seen),
+        Arch::X86_64,
+        Channel::Stable,
+        now(),
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("that key was replaced"),
         "{error}"
@@ -657,7 +671,7 @@ fn a_newer_delegation_revokes_the_older_ones() {
         ..manifest()
     };
     assert_eq!(
-        check_fresh(&m, &sha, Some(&seen), Arch::X86_64, now()),
+        check_fresh(&m, &sha, Some(&seen), Arch::X86_64, Channel::Stable, now()),
         Ok(())
     );
 }
@@ -673,7 +687,7 @@ fn freshness_refuses_an_expired_or_overlong_delegation() {
         generated: late - 86_400,
         ..manifest()
     };
-    let error = check_fresh(&short, &sha, None, Arch::X86_64, late).unwrap_err();
+    let error = check_fresh(&short, &sha, None, Arch::X86_64, Channel::Stable, late).unwrap_err();
     assert!(
         error.to_string().contains("delegation expired on"),
         "{error}"
@@ -688,7 +702,7 @@ fn freshness_refuses_an_expired_or_overlong_delegation() {
         ),
         ..manifest()
     };
-    let error = check_fresh(&long, &sha, None, Arch::X86_64, now()).unwrap_err();
+    let error = check_fresh(&long, &sha, None, Arch::X86_64, Channel::Stable, now()).unwrap_err();
     assert!(error.to_string().contains("more than 400 days"), "{error}");
 }
 
@@ -698,7 +712,7 @@ fn a_manifest_for_another_architecture_is_refused() {
         arch: Arch::Aarch64,
         ..manifest()
     };
-    let error = check_fresh(&m, &[9; 32], None, Arch::X86_64, now()).unwrap_err();
+    let error = check_fresh(&m, &[9; 32], None, Arch::X86_64, Channel::Stable, now()).unwrap_err();
     assert!(
         error
             .to_string()
@@ -832,4 +846,81 @@ fn the_release_of_an_artifact_is_found_by_kind_size_and_hash() {
     assert_eq!(m.release_of(Kind::Deb, 98_765_433, &[2; 32]), None);
     assert_eq!(m.release_of(Kind::Deb, 98_765_432, &[1; 32]), None);
     assert_eq!(m.release_of(Kind::Tarball, 98_765_432, &[2; 32]), None);
+}
+
+// ------------------------------------------------------------------ channels
+
+#[test]
+fn every_channel_survives_writing_and_parsing() {
+    for (channel, name) in [
+        (Channel::Stable, "stable"),
+        (Channel::Beta, "beta"),
+        (Channel::Nightly, "nightly"),
+    ] {
+        assert_eq!(channel.name(), name);
+        assert_eq!(Channel::from_name(name), Some(channel));
+        let m = Manifest {
+            channel,
+            ..manifest()
+        };
+        let written: serde_json::Value = serde_json::from_slice(&m.to_json()).unwrap();
+        assert_eq!(written["channel"], json!(name));
+        assert_eq!(parse(&m.to_json()), Ok(m));
+    }
+    assert_eq!(CHANNELS.len(), 3);
+}
+
+#[test]
+fn a_stable_manifest_is_still_written_with_its_channel_named_stable() {
+    let text = String::from_utf8(manifest().to_json()).unwrap();
+    assert!(text.contains("\n  \"channel\": \"stable\",\n"), "{text}");
+}
+
+#[test]
+fn unknown_channel_names_are_refused() {
+    for name in [
+        "",
+        "Stable",
+        "BETA",
+        "Nightly",
+        "dev",
+        "canary",
+        "stable ",
+        " beta",
+        "beta\u{0}",
+        "nightly2",
+    ] {
+        assert_eq!(Channel::from_name(name), None, "{name:?}");
+        let error = refused(|t| t["channel"] = json!(name));
+        assert!(error.contains("channel"), "{name:?}: {error}");
+    }
+}
+
+#[test]
+fn a_manifest_of_one_channel_is_refused_where_another_is_expected() {
+    for channel in CHANNELS {
+        let m = Manifest {
+            channel,
+            ..manifest()
+        };
+        for expected in CHANNELS {
+            let sha = [9; 32];
+            let result = check_fresh(&m, &sha, None, Arch::X86_64, expected, now());
+            assert_eq!(
+                result.is_ok(),
+                channel == expected,
+                "{channel:?} as {expected:?}"
+            );
+            if let Err(error) = result {
+                assert_eq!(
+                    error.to_string(),
+                    format!(
+                        "the manifest is for the {} channel, and this copy follows {}",
+                        channel.name(),
+                        expected.name()
+                    )
+                );
+            }
+        }
+    }
 }
