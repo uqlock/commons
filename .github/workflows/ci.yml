@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token: no job here writes to the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older runs; runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental artifacts are not reused between CI runs; they only cost disk and time.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: Formatting, clippy and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the toolchain and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - name: Cache crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # `cargo test` regenerates the plugin SDK's TypeScript types from the Rust types;
+      # they are committed, so a changed or new file means a change forgot them.
+      - name: Check the generated bindings are committed
+        run: |
+          changed=$(git status --porcelain -- crates/ipc/bindings)
+          if [ -n "$changed" ]; then
+            echo "error: cargo test changed the generated bindings; commit them:" >&2
+            echo "$changed" >&2
+            exit 1
+          fi
