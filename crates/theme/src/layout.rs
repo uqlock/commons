@@ -420,7 +420,7 @@ fn present<'de, D: Deserializer<'de>>(
 
 /// What a region of an arranged window holds, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::UI_BINDINGS))]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export_to = crate::UI_BINDINGS))]
 #[serde(rename_all = "snake_case")]
 pub enum Piece {
     TabList,
@@ -461,7 +461,7 @@ const SIDEBAR_ORDER: &[Piece] = &[
 
 /// One region of an arranged window and what it holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::UI_BINDINGS))]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export_to = crate::UI_BINDINGS))]
 pub struct Bar {
     /// Width of a sidebar or height of a top bar, in DIP.
     pub size: u16,
@@ -470,7 +470,7 @@ pub struct Bar {
 
 /// A layout as the browser's views draw it for one combination of settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::UI_BINDINGS))]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export_to = crate::UI_BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Arrangement {
     /// Across the window above everything else; its height is `size`.

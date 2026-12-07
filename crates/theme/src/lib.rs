@@ -31,9 +31,10 @@ pub use tokens::Tokens;
 #[cfg(any(test, feature = "ts"))]
 const SDK_BINDINGS: &str = "../../ipc/bindings/";
 
-/// Where `cargo test` writes the UI page's TypeScript types (arrangements), relative to
-/// `bindings/` in the crate being tested (this one, or `app`, whose UI types contain
-/// them).
+/// Where the browser's UI page keeps its TypeScript types (arrangements), relative to
+/// `bindings/` in the crate being tested. Only the browser's `app` crate, whose UI types
+/// contain them, exports them with its own types; this crate's tests do not, since the
+/// UI page is not part of this repository.
 #[cfg(any(test, feature = "ts"))]
 const UI_BINDINGS: &str = "../../app/ui/src/bindings/";
 
