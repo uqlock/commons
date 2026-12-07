@@ -398,7 +398,7 @@ pub fn check_fresh(
     if index.expires <= now {
         return Err(error(format!(
             "the index expired on {}; its maintainers must sign it again \
-             (devkit marketplace sign)",
+             (marketmaker sign)",
             format_time(index.expires)
         )));
     }
