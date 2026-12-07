@@ -57,7 +57,7 @@ pub const FORMAT: u32 = 1;
 /// Largest manifest, in bytes.
 pub const MAX_MANIFEST: usize = 256 * 1024;
 
-/// Largest delegation file (`devkit release delegate`), in bytes.
+/// Largest delegation file (the browser's `maintainer release delegate`), in bytes.
 pub const MAX_DELEGATION_FILE: usize = 4 * 1024;
 
 /// Most releases in one manifest.
@@ -369,8 +369,8 @@ mod raw {
         pub signature: String,
     }
 
-    /// The delegation file `devkit release delegate` writes: a delegation and the
-    /// root key that signed it.
+    /// The delegation file the browser's `maintainer release delegate` writes: a
+    /// delegation and the root key that signed it.
     #[derive(Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct DelegationFile {
@@ -756,8 +756,8 @@ impl Manifest {
     }
 }
 
-/// The delegation file `devkit release delegate` writes, as JSON: the root key's
-/// public half and the delegation it signed.
+/// The delegation file the browser's `maintainer release delegate` writes, as JSON: the
+/// root key's public half and the delegation it signed.
 pub fn delegation_file(root: &PublicKey, delegation: &Delegation) -> Vec<u8> {
     let raw = raw::DelegationFile {
         root: root.to_hex(),

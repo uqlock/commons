@@ -1,7 +1,7 @@
 # Fuzz targets for the package crate's parsers, run with `cargo +nightly fuzz run
 # <target>` from this directory. Development only: never part of the browser.
 #
-# A workspace of its own: the browser's workspace lists `crates/package` as a member,
+# A workspace of its own: the repository's workspace lists `crates/package` as a member,
 # and Cargo treats everything under a member's directory as part of that workspace
 # whatever its `exclude` says, so an `exclude` there cannot keep this crate out.
 [workspace]
