@@ -339,7 +339,14 @@ fn refuses_objects_written_as_arrays_and_other_shapes() {
 
 #[test]
 fn refuses_other_formats() {
-    for format in [json!(0), json!(2), json!("1"), json!(1.5), json!(-1)] {
+    for format in [
+        json!(0),
+        json!(3),
+        json!("1"),
+        json!("2"),
+        json!(1.5),
+        json!(-1),
+    ] {
         let mut value = index_json();
         value["format"] = format;
         refused(&value, "format");
@@ -667,4 +674,243 @@ fn writes_times_that_read_back() {
         let seconds = day * DAY + 3_723;
         assert_eq!(parse_time(&format_time(seconds)).unwrap(), seconds);
     }
+}
+
+// ------------------------------------------------------------------ packages (ADR 0076)
+
+/// A valid format 2 index whose packages are where `packages` says.
+fn index_v2(packages: &str) -> Value {
+    let mut value = index_json();
+    value["format"] = json!(2);
+    value["packages"] = json!(packages);
+    value
+}
+
+fn version(text: &str) -> Version {
+    Version::parse(text).unwrap()
+}
+
+#[test]
+fn a_format_1_index_keeps_its_packages_in_the_tree() {
+    assert_eq!(parse_value(&index_json()).unwrap().packages, Packages::Tree);
+    let mut with_packages = index_json();
+    with_packages["packages"] = json!("tree");
+    refused(&with_packages, "packages is set");
+}
+
+#[test]
+fn a_format_2_index_names_where_its_packages_are() {
+    assert_eq!(
+        parse_value(&index_v2("tree")).unwrap().packages,
+        Packages::Tree
+    );
+    assert_eq!(
+        parse_value(&index_v2("github-releases")).unwrap().packages,
+        Packages::GithubReleases
+    );
+    let mut missing = index_v2("tree");
+    missing.as_object_mut().unwrap().remove("packages");
+    refused(&missing, "packages is missing");
+    let mut null = index_v2("tree");
+    null["packages"] = Value::Null;
+    refused(&null, "packages is null");
+    for bad in [
+        json!("Tree"),
+        json!("github_releases"),
+        json!("releases"),
+        json!(""),
+        json!(2),
+        json!(["tree"]),
+    ] {
+        let mut value = index_v2("tree");
+        value["packages"] = bad.clone();
+        assert!(parse_value(&value).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn writes_releases_as_format_2_and_the_tree_as_format_1() {
+    let mut value = index_v2("github-releases");
+    value["plugins"] = json!([]);
+    let index = parse_value(&value).unwrap();
+    let expected = format!(
+        "{{\n  \"format\": 2,\n  \"packages\": \"github-releases\",\n  \"name\": \"Example plugins\",\n  \
+         \"key\": \"{}\",\n  \"serial\": 7,\n  \"generated\": \"2026-12-03T10:00:00Z\",\n  \
+         \"expires\": \"2027-03-03T10:00:00Z\",\n  \"plugins\": []\n}}\n",
+        key(1).public_key().to_hex()
+    );
+    assert_eq!(String::from_utf8(index.to_json()).unwrap(), expected);
+    assert_eq!(parse(&index.to_json()).unwrap(), index);
+
+    let tree = parse_value(&index_v2("tree")).unwrap();
+    let written: Value = serde_json::from_slice(&tree.to_json()).unwrap();
+    assert_eq!(written["format"], json!(1));
+    assert!(written.get("packages").is_none());
+    assert_eq!(parse(&tree.to_json()).unwrap(), tree);
+}
+
+#[test]
+fn derives_package_addresses_in_the_tree_and_in_github_releases() {
+    let v = version("1.2.0");
+    assert_eq!(
+        package_url(
+            "https://plugins.example.org/market/",
+            Packages::Tree,
+            "org.example.weather",
+            &v
+        )
+        .unwrap(),
+        "https://plugins.example.org/market/packages/org.example.weather/org.example.weather-1.2.0.nlplugin"
+    );
+    assert_eq!(
+        package_url(
+            "https://raw.githubusercontent.com/uqlock/registry/HEAD/",
+            Packages::GithubReleases,
+            "com.uqlock.bangs",
+            &version("0.1.0-beta.2")
+        )
+        .unwrap(),
+        "https://github.com/uqlock/registry/releases/download/com.uqlock.bangs-0.1.0-beta.2/com.uqlock.bangs-0.1.0-beta.2.nlplugin"
+    );
+    assert_eq!(
+        release_tag("com.uqlock.bangs", &v),
+        "com.uqlock.bangs-1.2.0"
+    );
+    assert_eq!(
+        package_file("com.uqlock.bangs", &v),
+        "com.uqlock.bangs-1.2.0.nlplugin"
+    );
+
+    let index = parse_value(&index_v2("github-releases")).unwrap();
+    assert_eq!(
+        index
+            .package_url(
+                "https://raw.githubusercontent.com/Owner-1/my.repo_x/main/",
+                &index.plugins[0]
+            )
+            .unwrap(),
+        "https://github.com/Owner-1/my.repo_x/releases/download/org.example.weather-1.2.0/org.example.weather-1.2.0.nlplugin"
+    );
+}
+
+#[test]
+fn releases_are_refused_unless_the_base_is_a_github_repository_raw_url() {
+    let v = version("1.0.0");
+    for base in [
+        "https://plugins.example.org/",
+        "https://raw.githubusercontent.com/",
+        "https://raw.githubusercontent.com/uqlock/",
+        "https://raw.githubusercontent.com/uqlock/registry/",
+        "https://raw.githubusercontent.com/uqlock/registry/HEAD",
+        "https://raw.githubusercontent.com/uqlock/registry/HEAD/sub/",
+        "https://raw.githubusercontent.com/uqlock//HEAD/",
+        "https://raw.githubusercontent.com/../registry/HEAD/",
+        "https://raw.githubusercontent.com/uqlock/../HEAD/",
+        "https://raw.githubusercontent.com/uqlock/reg%2Fistry/HEAD/",
+        "https://raw.githubusercontent.com/%2e%2e/registry/HEAD/",
+        "https://raw.githubusercontent.com/./registry/HEAD/",
+        "https://raw.githubusercontent.com/uqlock/registry/./",
+        "https://raw.githubusercontent.com/uqlock/registry/HEAD/?x=1",
+        "https://raw.githubusercontent.com/uqlock/registry/HEAD?/",
+        "https://raw.githubusercontent.com/uqlock/registry/HEAD/#a",
+        "https://raw.githubusercontent.com/uqlock/registry#/HEAD/",
+        "https://raw.githubusercontent.com/uqlock\\registry/HEAD/",
+        "https://raw.githubusercontent.com/uq lock/registry/HEAD/",
+        "https://user@raw.githubusercontent.com/uqlock/registry/HEAD/",
+        "HTTPS://RAW.GITHUBUSERCONTENT.COM/uqlock/registry/HEAD/",
+        "https://raw.githubusercontent.com:8443/uqlock/registry/HEAD/",
+        "https://raw.githubusercontent.com.evil.example/uqlock/registry/HEAD/",
+        "https://evil.example/raw.githubusercontent.com/uqlock/registry/HEAD/",
+        "http://raw.githubusercontent.com/uqlock/registry/HEAD/",
+        "https://github.com/uqlock/registry/",
+    ] {
+        assert!(
+            package_url(base, Packages::GithubReleases, "org.example.a", &v).is_err(),
+            "{base}"
+        );
+    }
+}
+
+const GITHUB: &str =
+    "https://github.com/uqlock/registry/releases/download/a-1.0.0/a-1.0.0.nlplugin";
+
+#[test]
+fn package_downloads_follow_https_redirects_with_a_host() {
+    let asset = "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r&sig=abc";
+    assert_eq!(
+        redirect_target(GITHUB, Some(asset), 0, false).unwrap(),
+        asset
+    );
+    assert_eq!(
+        redirect_target(asset, Some(GITHUB), MAX_REDIRECTS - 1, false).unwrap(),
+        GITHUB
+    );
+    let long = format!(
+        "https://a.example/{}",
+        "x".repeat(MAX_LOCATION - "https://a.example/".len())
+    );
+    assert!(redirect_target(GITHUB, Some(&long), 0, false).is_ok());
+}
+
+#[test]
+fn package_redirects_are_refused_when_relative_plain_too_many_or_odd() {
+    let too_long = format!("https://a.example/{}", "x".repeat(MAX_LOCATION));
+    for location in [
+        None,
+        Some("/releases/download/a"),
+        Some("//evil.example/a"),
+        Some("release-assets.githubusercontent.com/a"),
+        Some("http://release-assets.githubusercontent.com/a"),
+        Some("HTTPS://a.example/"),
+        Some("ftp://a.example/a"),
+        Some("javascript:alert(1)"),
+        Some("https://"),
+        Some("https:///a"),
+        Some("https://user@a.example/a"),
+        Some("https://user:pass@a.example/a"),
+        Some("https://:pass@a.example/a"),
+        Some("https://@a.example/a"),
+        Some("https://a.example@evil.example/a"),
+        Some("https:\\\\evil.example/a"),
+        Some("https:/evil.example/a"),
+        Some("https://a.example\tb/"),
+        Some("https://a.example/a\tb"),
+        Some("https://a.example/a\nb"),
+        Some("https://a.example\\@b.example/"),
+        Some("https://a.example/a b"),
+        Some("https://a.example/\u{e9}"),
+        Some("https://a.example/a\r\nSet-Cookie: x"),
+        Some(too_long.as_str()),
+        Some(""),
+    ] {
+        assert!(
+            redirect_target(GITHUB, location, 0, false).is_err(),
+            "{location:?}"
+        );
+    }
+    let next = "https://a.example/a";
+    assert!(redirect_target(GITHUB, Some(next), MAX_REDIRECTS, false).is_err());
+    let error =
+        redirect_target(GITHUB, Some("http://a.example/x?sig=secret"), 0, false).unwrap_err();
+    assert!(!error.to_string().contains("secret"), "{error}");
+    assert!(!error.to_string().contains("releases/download"), "{error}");
+}
+
+#[test]
+fn plain_http_redirects_are_followed_only_from_plain_http_when_allowed() {
+    let local = "http://127.0.0.1:8080/a";
+    let next = "http://127.0.0.1:8080/b";
+    assert_eq!(redirect_target(local, Some(next), 0, true).unwrap(), next);
+    assert!(redirect_target(local, Some(next), 0, false).is_err());
+    assert!(redirect_target(GITHUB, Some(next), 0, true).is_err());
+}
+
+#[test]
+fn origins_hide_paths_and_queries() {
+    assert_eq!(
+        origin_of("https://a.example:8443/x?sig=1"),
+        "https://a.example:8443"
+    );
+    assert_eq!(origin_of("https://a.example?sig=1"), "https://a.example");
+    assert_eq!(origin_of("no scheme"), "");
 }

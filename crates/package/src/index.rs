@@ -2,9 +2,13 @@
 //! the marketplace's key.
 //!
 //! A marketplace is a Git repository whose files are read over HTTPS from a base URL:
-//! `index.json`, its detached signature `index.json.sig` and one package per plugin at
-//! a path derived from the plugin's id and version ([`Entry::package_path`]), so an
-//! index can never send the browser anywhere but under the base URL it was added with.
+//! `index.json`, its detached signature `index.json.sig` and one package per plugin.
+//! A package lives in the tree under the base URL, or, for a repository on GitHub, as
+//! an asset of a release of that same repository (ADR 0076); the index says which
+//! ([`Packages`]), and its address is derived from the base URL, the plugin's id and its
+//! version ([`package_url`]), so an index can never send the browser to another host or
+//! repository. Only package downloads follow redirects ([`redirect_target`]): a package
+//! is trusted for nothing but matching the size and SHA-256 its signed entry lists.
 //!
 //! The index is hostile input until its signature verified with the pinned key, and is
 //! parsed strictly even then: unknown, duplicate, missing and `null` fields are refused,
@@ -36,8 +40,56 @@ pub const SIGNATURE_FILE: &str = "index.json.sig";
 /// The directory under the base URL that holds the packages.
 pub const PACKAGES_DIR: &str = "packages";
 
-/// The index format this code reads and writes.
-pub const FORMAT: u32 = 1;
+/// The newest index format, which this code reads and writes. Format 2 added
+/// `packages` (ADR 0076).
+pub const FORMAT: u32 = 2;
+
+/// The first index format, still read as one whose packages are in the tree. An index
+/// whose packages are in the tree is written in it, so browsers that read only format 1
+/// keep reading it.
+pub const FORMAT_TREE_ONLY: u32 = 1;
+
+/// Most redirects a package download follows. GitHub's take one (from `github.com` to
+/// its asset host); the rest is room for a change on its side (ADR 0068).
+pub const MAX_REDIRECTS: usize = 5;
+
+/// Longest address a redirect may lead to. GitHub's asset addresses carry a signed
+/// query of about a thousand characters.
+pub const MAX_LOCATION: usize = 8 * 1024;
+
+/// The host whose raw-file URLs a marketplace with packages in GitHub releases must use
+/// as its base.
+const GITHUB_RAW: &str = "https://raw.githubusercontent.com/";
+
+/// Where a marketplace keeps its packages (ADR 0076).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Packages {
+    /// In the tree under the base URL: [`package_path`] (ADR 0039).
+    Tree,
+    /// As the asset `<id>-<version>.nlplugin` of the release tagged `<id>-<version>` of
+    /// the GitHub repository the base URL names ([`release_tag`]).
+    GithubReleases,
+}
+
+impl Packages {
+    /// The name the index writes: `tree` or `github-releases`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Packages::Tree => "tree",
+            Packages::GithubReleases => "github-releases",
+        }
+    }
+
+    /// Parses a name [`Packages::name`] gives.
+    pub fn parse(name: &str) -> Option<Packages> {
+        match name {
+            "tree" => Some(Packages::Tree),
+            "github-releases" => Some(Packages::GithubReleases),
+            _ => None,
+        }
+    }
+}
 
 /// Largest `index.json`, in bytes. An entry takes about 700 bytes at most.
 pub const MAX_INDEX: usize = 4 * 1024 * 1024;
@@ -83,6 +135,8 @@ pub struct Index {
     pub key: PublicKey,
     /// Raised by every signing; never 0.
     pub serial: u64,
+    /// Where the packages are.
+    pub packages: Packages,
     /// Seconds since the Unix epoch.
     pub generated: i64,
     /// Seconds since the Unix epoch; after `generated`, at most [`MAX_LIFETIME`] later.
@@ -122,6 +176,133 @@ pub fn package_path(id: &str, version: &Version) -> String {
     format!("{PACKAGES_DIR}/{id}/{id}-{version}.{PACKAGE_EXTENSION}")
 }
 
+/// The tag of the GitHub release whose asset is the package of plugin `id` at
+/// `version`: `<id>-<version>`. Ids are `[a-z0-9.-]` and versions `[0-9A-Za-z.-]`, so the
+/// tag is a valid Git tag and needs no escaping in a URL.
+pub fn release_tag(id: &str, version: &Version) -> String {
+    format!("{id}-{version}")
+}
+
+/// The file name of the package of plugin `id` at `version`: `<id>-<version>.nlplugin`,
+/// in the tree and as a release asset.
+pub fn package_file(id: &str, version: &Version) -> String {
+    format!("{id}-{version}.{PACKAGE_EXTENSION}")
+}
+
+/// The address of the package of plugin `id` at `version` in the marketplace at `base`
+/// (as [`base_url`] returned it) that keeps its packages as `packages` says:
+///
+/// - with [`Packages::Tree`], `<base>packages/<id>/<id>-<version>.nlplugin`;
+/// - with [`Packages::GithubReleases`], `https://github.com/<owner>/<repo>/releases/download/<id>-<version>/<id>-<version>.nlplugin`,
+///   where `base` must be `https://raw.githubusercontent.com/<owner>/<repo>/<ref>/`.
+///
+/// Refused: releases with any other base, so an index can name no other host or
+/// repository than the one the user added.
+pub fn package_url(
+    base: &str,
+    packages: Packages,
+    id: &str,
+    version: &Version,
+) -> Result<String, IndexError> {
+    match packages {
+        Packages::Tree => Ok(format!("{base}{}", package_path(id, version))),
+        Packages::GithubReleases => {
+            let (owner, repo) = github_repository(base).ok_or_else(|| {
+                error(format!(
+                    "the marketplace keeps its packages in GitHub releases, but its URL {} \
+                     is not a GitHub repository's raw-file URL \
+                     (https://raw.githubusercontent.com/<owner>/<repo>/<ref>/)",
+                    quote(base)
+                ))
+            })?;
+            Ok(format!(
+                "https://github.com/{owner}/{repo}/releases/download/{}/{}",
+                release_tag(id, version),
+                package_file(id, version)
+            ))
+        }
+    }
+}
+
+/// The owner and repository of a base URL of the form
+/// `https://raw.githubusercontent.com/<owner>/<repo>/<ref>/`: three non-empty segments
+/// of `[A-Za-z0-9._-]`, none `.` or `..`, and nothing else.
+fn github_repository(base: &str) -> Option<(&str, &str)> {
+    let rest = base.strip_prefix(GITHUB_RAW)?.strip_suffix('/')?;
+    let segments: Vec<&str> = rest.split('/').collect();
+    let [owner, repo, reference] = segments.as_slice() else {
+        return None;
+    };
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    (plain(owner) && plain(repo) && plain(reference)).then_some((*owner, *repo))
+}
+
+/// The scheme, host and port of `url`: all of a redirected address that messages show,
+/// since the rest may carry a signed query.
+pub fn origin_of(url: &str) -> &str {
+    let Some((_, rest)) = url.split_once("://") else {
+        return "";
+    };
+    let end = url.len() - rest.len() + rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    &url[..end]
+}
+
+/// Where a redirect of a package download from `from` (an address already allowed) to
+/// `location` (its `Location` header) leads, when `hops` redirects were followed before
+/// it (ADR 0068, ADR 0076): an absolute `https://` address (or `http://` from an
+/// `http://` address, only when `allow_http` is on, for tests against a local server),
+/// with a host and no user name, of printable ASCII and at most [`MAX_LOCATION`] bytes.
+/// Refused: a missing or relative `Location`, a downgrade from HTTPS, and a redirect
+/// after [`MAX_REDIRECTS`] were followed. Messages name only the scheme, host and port.
+pub fn redirect_target(
+    from: &str,
+    location: Option<&str>,
+    hops: usize,
+    allow_http: bool,
+) -> Result<String, IndexError> {
+    let shown = origin_of(from);
+    if hops >= MAX_REDIRECTS {
+        return Err(error(format!(
+            "{shown} redirects more than {MAX_REDIRECTS} times"
+        )));
+    }
+    let location =
+        location.ok_or_else(|| error(format!("{shown} redirects without a Location")))?;
+    if location.len() > MAX_LOCATION || !location.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(error(format!(
+            "{shown} redirects to an address that is too long or not printable ASCII"
+        )));
+    }
+    let rest = if let Some(rest) = location.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = location.strip_prefix("http://") {
+        if !(allow_http && from.starts_with("http://")) {
+            return Err(error(format!(
+                "{shown} redirects to {}, which is not HTTPS",
+                quote(origin_of(location))
+            )));
+        }
+        rest
+    } else {
+        return Err(error(format!(
+            "{shown} redirects to a relative or non-HTTPS address"
+        )));
+    };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.is_empty() || authority.contains(['@', '\\']) {
+        return Err(error(format!(
+            "{shown} redirects to an address without a host or with a user name"
+        )));
+    }
+    Ok(location.to_string())
+}
+
 /// The JSON forms, in the order they are written. Derived struct deserialization
 /// refuses duplicate fields; `deny_unknown_fields` refuses unknown ones.
 mod raw {
@@ -131,6 +312,8 @@ mod raw {
     #[serde(deny_unknown_fields)]
     pub struct Index {
         pub format: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub packages: Option<Packages>,
         pub name: String,
         pub key: String,
         pub serial: u64,
@@ -180,12 +363,19 @@ pub fn parse(bytes: &[u8]) -> Result<Index, IndexError> {
         ));
     }
     if let Some(format) = tree.get("format")
-        && format.as_u64() != Some(u64::from(FORMAT))
+        && ![FORMAT_TREE_ONLY, FORMAT]
+            .iter()
+            .any(|known| format.as_u64() == Some(u64::from(*known)))
     {
         return Err(error(format!(
-            "the index's format is {}; this version reads format {FORMAT}",
+            "the index's format is {}; this version reads formats {FORMAT_TREE_ONLY} \
+             and {FORMAT}",
             escape(&format.to_string(), 20)
         )));
+    }
+    // `null` is refused like a missing field, rather than read as absent.
+    if tree.get("packages").is_some_and(serde_json::Value::is_null) {
+        return Err(error("the index's packages is null"));
     }
     let raw: raw::Index = serde_json::from_slice(bytes).map_err(invalid)?;
     check(raw)
@@ -199,6 +389,22 @@ pub fn check_name(name: &str) -> Result<(), IndexError> {
 
 fn check(raw: raw::Index) -> Result<Index, IndexError> {
     let field = |name: &str, why: String| error(format!("the index's {name} {why}"));
+    let packages = match (raw.format, raw.packages) {
+        (FORMAT_TREE_ONLY, None) => Packages::Tree,
+        (FORMAT_TREE_ONLY, Some(_)) => {
+            return Err(field(
+                "packages",
+                format!("is set, which format {FORMAT_TREE_ONLY} does not have"),
+            ));
+        }
+        (_, Some(packages)) => packages,
+        (_, None) => {
+            return Err(field(
+                "packages",
+                format!("is missing, which format {FORMAT} requires"),
+            ));
+        }
+    };
     check_name(&raw.name)?;
     let key = PublicKey::from_hex(&raw.key).map_err(|e| field("key", e.to_string()))?;
     if raw.serial == 0 || raw.serial > MAX_SERIAL {
@@ -239,6 +445,7 @@ fn check(raw: raw::Index) -> Result<Index, IndexError> {
         name: raw.name,
         key,
         serial: raw.serial,
+        packages,
         generated,
         expires,
         plugins,
@@ -280,8 +487,13 @@ impl Index {
     /// The index as `index.json`: pretty-printed JSON with the fields in a fixed order
     /// and a final line break, so one index has one file and diffs read well.
     pub fn to_json(&self) -> Vec<u8> {
+        let (format, packages) = match self.packages {
+            Packages::Tree => (FORMAT_TREE_ONLY, None),
+            packages => (FORMAT, Some(packages)),
+        };
         let raw = raw::Index {
-            format: FORMAT,
+            format,
+            packages,
             name: self.name.clone(),
             key: self.key.to_hex(),
             serial: self.serial,
@@ -310,6 +522,11 @@ impl Index {
         let mut out = serde_json::to_vec_pretty(&raw).expect("an index always serializes");
         out.push(b'\n');
         out
+    }
+
+    /// The address of `entry`'s package in this marketplace at `base` ([`package_url`]).
+    pub fn package_url(&self, base: &str, entry: &Entry) -> Result<String, IndexError> {
+        package_url(base, self.packages, &entry.id, &entry.version)
     }
 
     /// The entry of plugin `id`.
