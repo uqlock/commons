@@ -8,7 +8,7 @@
 use crate::codec::Attachment;
 use crate::delivery::{
     AutomationEvent, CommandContext, ComponentValue, Delivery, DialogKind, ModalClosed,
-    PlacedWidget, SizeClass, Start, StoppedBy, Theme, WakeReason, WidgetEvent,
+    OmniboxMode, PlacedWidget, SizeClass, Start, StoppedBy, Theme, WakeReason, WidgetEvent,
 };
 use crate::events::samples::sample_events;
 use crate::json::Json;
@@ -17,7 +17,8 @@ use crate::messages::{
     TrapKind, UnloadReason,
 };
 use crate::names::{
-    CapabilityName, IconName, InstanceKey, Key, Locale, Placement, StorageKey, Token, WidgetId,
+    CapabilityName, IconName, InstanceKey, Key, Locale, Placement, RowIcon, StorageKey, Token,
+    WidgetId,
 };
 use crate::request::{
     CallResult, DownloadInfo, DownloadStatus, Error, ErrorCode, GroupInfo, HeaderName, HeaderValue,
@@ -257,13 +258,15 @@ pub fn requests() -> Vec<PluginRequest> {
                     title: text("Run"),
                     detail: Some(text("now")),
                     icon: None,
+                    score: Some(90),
                     key: Some(key("run")),
                     url: None,
                 },
                 SuggestionRow {
                     title: text("Docs"),
                     detail: None,
-                    icon: Some(IconName::new("book").unwrap()),
+                    icon: Some(RowIcon::new("icons/book.png").unwrap()),
+                    score: None,
                     key: None,
                     url: Some(text("https://docs.example.org/")),
                 },
@@ -410,6 +413,7 @@ pub fn deliveries() -> Vec<Delivery> {
         Delivery::OmniboxInput {
             input: 4,
             text: text("weather oslo"),
+            mode: OmniboxMode::Prefix,
         },
         Delivery::PageMessage {
             tab: 7,

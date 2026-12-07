@@ -4,4 +4,14 @@
  * A row of address-bar suggestions: choosing it runs the plugin's command with `key`,
  * or opens `url` (widgets, section 3.4). Exactly one of the two.
  */
-export type SuggestionRow = { title: string, detail?: string, icon?: string, key?: string, url?: string, };
+export type SuggestionRow = { title: string, detail?: string, 
+/**
+ * A name from the browser's icon set, or a PNG of the plugin's package.
+ */
+icon?: string, 
+/**
+ * How likely the plugin thinks the row is the one wanted, 0 to
+ * [`MAX_SUGGESTION_SCORE`]; absent counts as [`DEFAULT_SUGGESTION_SCORE`]
+ * (ADR 0075). It orders rows, and never puts one above the browser's first row.
+ */
+score?: number, key?: string, url?: string, };

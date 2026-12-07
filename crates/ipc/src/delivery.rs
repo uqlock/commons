@@ -81,11 +81,17 @@ pub enum Delivery {
         seq: u64,
         done: bool,
     },
-    /// Keyword-mode address bar input: the text after the plugin's keyword. `input`
-    /// numbers the input so the plugin's suggestions can name what they answer.
+    /// Address bar input for the plugin: the text after its keyword or prefix, or
+    /// the whole input in live mode (ADR 0075). `input` numbers the input so the
+    /// plugin's suggestions can name what they answer.
     OmniboxInput {
         input: u32,
         text: Text<MAX_OMNIBOX_TEXT>,
+        /// How the input reached the plugin; absent in messages from browsers that
+        /// had only keyword mode, which decode as [`OmniboxMode::Keyword`].
+        #[serde(default)]
+        #[cfg_attr(any(test, feature = "ts"), ts(as = "Option<OmniboxMode>", optional))]
+        mode: OmniboxMode,
     },
     /// A message from one of the plugin's content scripts: the tab, the frame (to
     /// answer with `page_post`) and the committed origin of the document it runs in,
@@ -219,6 +225,20 @@ pub enum ComponentValue {
     Text(Text<MAX_INPUT_TEXT>),
     /// Tabs dropped on a control that accepts them (components, section 4).
     Tabs(List<TabId, MAX_DROPPED_TABS>),
+}
+
+/// How address bar input reached a plugin (ADR 0075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "ts"), derive(ts_rs::TS), ts(export, export_to = crate::SDK_BINDINGS))]
+#[serde(rename_all = "snake_case")]
+pub enum OmniboxMode {
+    /// The user typed the plugin's keyword and a space; the text after them.
+    #[default]
+    Keyword,
+    /// The input started with the plugin's prefix character; the text after it.
+    Prefix,
+    /// The whole input, for a plugin holding `omnibox.suggest`.
+    Live,
 }
 
 /// Why a plugin's modal closed.
@@ -411,4 +431,58 @@ pub enum WakeReason {
     /// A placed copy of one of its logic widgets has no tree yet: the browser keeps no
     /// tree across restarts, so the plugin renders it (`start.widgets` lists it).
     Widget,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn omnibox(value: serde_json::Value) -> Result<Delivery, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+
+    #[test]
+    fn omnibox_input_names_its_mode_and_defaults_to_keyword() {
+        for (name, mode) in [
+            ("keyword", OmniboxMode::Keyword),
+            ("prefix", OmniboxMode::Prefix),
+            ("live", OmniboxMode::Live),
+        ] {
+            let delivery =
+                omnibox(json!({"d": "omnibox_input", "input": 3, "text": "2+2", "mode": name}))
+                    .unwrap();
+            assert!(
+                matches!(delivery, Delivery::OmniboxInput { mode: m, .. } if m == mode),
+                "{name}"
+            );
+            assert_eq!(
+                serde_json::to_value(&delivery).unwrap()["mode"],
+                json!(name)
+            );
+        }
+        let old = omnibox(json!({"d": "omnibox_input", "input": 3, "text": "2+2"})).unwrap();
+        assert!(matches!(
+            old,
+            Delivery::OmniboxInput {
+                mode: OmniboxMode::Keyword,
+                ..
+            }
+        ));
+        for bad in [
+            json!("Live"),
+            json!("all"),
+            json!(""),
+            json!(1),
+            json!(null),
+        ] {
+            assert!(
+                omnibox(
+                    json!({"d": "omnibox_input", "input": 3, "text": "x", "mode": bad.clone()})
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+    }
 }

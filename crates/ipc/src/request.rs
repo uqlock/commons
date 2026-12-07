@@ -10,6 +10,10 @@
 use crate::events::{EventKind, Location};
 use crate::json::{Json, i53, opt_u53, u53};
 use crate::limits::{
+    DEFAULT_SUGGESTION_SCORE, MAX_FILE_NAME, MAX_FRAME_ID, MAX_LISTED_DOWNLOADS, MAX_PAGE_MESSAGE,
+    MAX_SUGGESTION_SCORE,
+};
+use crate::limits::{
     MAX_BADGE, MAX_ERROR_DETAIL, MAX_HEADER_NAME, MAX_HEADER_VALUE, MAX_HISTORY_ROWS,
     MAX_HISTORY_TEXT, MAX_ICON_NAME, MAX_LISTED_GROUPS, MAX_LISTED_TABS, MAX_LISTED_WORKSPACES,
     MAX_MENU_ITEMS, MAX_MENU_TITLE, MAX_NAME, MAX_NOTIFY_ACTION_TITLE, MAX_NOTIFY_ACTIONS,
@@ -17,8 +21,9 @@ use crate::limits::{
     MAX_STORAGE_LIST, MAX_STORAGE_VALUE_BYTES, MAX_SUGGESTION_DETAIL, MAX_SUGGESTION_TITLE,
     MAX_SUGGESTIONS, MAX_THEME_ID, MAX_TREE_BYTES, MAX_URL, MIN_TIMER_MS,
 };
-use crate::limits::{MAX_FILE_NAME, MAX_FRAME_ID, MAX_LISTED_DOWNLOADS, MAX_PAGE_MESSAGE};
-use crate::names::{CapabilityName, IconName, InstanceKey, Key, StorageKey, Token, WidgetId};
+use crate::names::{
+    CapabilityName, IconName, InstanceKey, Key, RowIcon, StorageKey, Token, WidgetId,
+};
 use crate::text::{List, Text, is_plain};
 use crate::url::parse_web_url;
 use crate::{CallId, GroupId, TabId, WorkspaceId, kinds};
@@ -404,15 +409,29 @@ pub struct SuggestionRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub detail: Option<Text<MAX_SUGGESTION_DETAIL>>,
+    /// A name from the browser's icon set, or a PNG of the plugin's package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
-    pub icon: Option<IconName>,
+    pub icon: Option<RowIcon>,
+    /// How likely the plugin thinks the row is the one wanted, 0 to
+    /// [`MAX_SUGGESTION_SCORE`]; absent counts as [`DEFAULT_SUGGESTION_SCORE`]
+    /// (ADR 0075). It orders rows, and never puts one above the browser's first row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "ts"), ts(optional))]
+    pub score: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub key: Option<Key>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(any(test, feature = "ts"), ts(optional))]
     pub url: Option<Text<MAX_URL>>,
+}
+
+impl SuggestionRow {
+    /// The row's score, or [`DEFAULT_SUGGESTION_SCORE`] when it names none.
+    pub fn score_or_default(&self) -> u8 {
+        self.score.unwrap_or(DEFAULT_SUGGESTION_SCORE)
+    }
 }
 
 /// The HTTP methods plugins may use (storage-and-network, section 2.2), written in
@@ -773,6 +792,9 @@ impl PluginRequest {
                     plain(&row.title, "suggestion title is not plain text")?;
                     if let Some(detail) = &row.detail {
                         plain(detail, "suggestion detail is not plain text")?;
+                    }
+                    if row.score.is_some_and(|score| score > MAX_SUGGESTION_SCORE) {
+                        return Err(invalid("suggestion score is above 100"));
                     }
                     match (&row.key, &row.url) {
                         (Some(_), None) => {}
@@ -1602,6 +1624,7 @@ mod tests {
             title: text("Row"),
             detail: None,
             icon: None,
+            score: None,
             key: key_.map(key),
             url: url.map(text),
         };
@@ -1632,6 +1655,71 @@ mod tests {
         assert!(!parses(
             json!({"req": "omnibox_suggestions", "input": 1, "rows": seven})
         ));
+    }
+
+    #[test]
+    fn suggestion_scores_run_from_0_to_100_and_default_to_50() {
+        let request = |row: serde_json::Value| {
+            serde_json::from_value::<PluginRequest>(
+                json!({"req": "omnibox_suggestions", "input": 1, "rows": [row]}),
+            )
+        };
+        for (score, valid) in [
+            (0, true),
+            (1, true),
+            (99, true),
+            (100, true),
+            (101, false),
+            (255, false),
+        ] {
+            let parsed = request(json!({"title": "t", "key": "k", "score": score})).unwrap();
+            assert_eq!(code(&parsed).is_none(), valid, "{score}");
+        }
+        // As for every optional field of the protocol, null is the same as no score.
+        let PluginRequest::OmniboxSuggestions { rows, .. } =
+            request(json!({"title": "t", "key": "k", "score": null})).unwrap()
+        else {
+            panic!("not omnibox_suggestions");
+        };
+        assert_eq!(rows.iter().next().unwrap().score_or_default(), 50);
+        for bad in [json!(-1), json!(256), json!(50.5), json!("50")] {
+            assert!(
+                request(json!({"title": "t", "key": "k", "score": bad.clone()})).is_err(),
+                "{bad}"
+            );
+        }
+        let PluginRequest::OmniboxSuggestions { rows, .. } =
+            request(json!({"title": "t", "key": "k"})).unwrap()
+        else {
+            panic!("not omnibox_suggestions");
+        };
+        let row = rows.iter().next().unwrap();
+        assert_eq!(row.score, None);
+        assert_eq!(row.score_or_default(), 50);
+    }
+
+    #[test]
+    fn suggestion_icons_decode_from_messages_of_both_forms() {
+        let icon = |value: serde_json::Value| {
+            serde_json::from_value::<SuggestionRow>(
+                json!({"title": "t", "key": "k", "icon": value}),
+            )
+            .map(|row| row.icon.map(|icon| icon.package_path().map(str::to_owned)))
+        };
+        // An icon name, as rows before package icons carried it.
+        assert_eq!(icon(json!("search")).unwrap(), Some(None));
+        assert_eq!(
+            icon(json!("icons/row.png")).unwrap(),
+            Some(Some("icons/row.png".to_owned()))
+        );
+        for bad in [
+            json!("../row.png"),
+            json!("Row"),
+            json!("row.svg"),
+            json!(7),
+        ] {
+            assert!(icon(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -146,6 +146,16 @@ pub const MAX_SUGGESTIONS: usize = 6;
 pub const MAX_SUGGESTION_TITLE: usize = 80;
 /// Longest suggestion detail (widgets, section 3.4).
 pub const MAX_SUGGESTION_DETAIL: usize = 120;
+/// Highest suggestion score; a row without one counts as [`DEFAULT_SUGGESTION_SCORE`]
+/// (ADR 0075).
+pub const MAX_SUGGESTION_SCORE: u8 = 100;
+/// The score of a suggestion row that names none (ADR 0075).
+pub const DEFAULT_SUGGESTION_SCORE: u8 = 50;
+/// Longest package path a suggestion row's icon may name: the package's own limit
+/// (`package::path::MAX_PATH`).
+pub const MAX_ICON_PATH: usize = 128;
+/// Most segments of that path (`package::path::MAX_SEGMENTS`).
+pub const MAX_ICON_PATH_SEGMENTS: usize = 4;
 /// Longest keyword-mode address-bar text sent to a plugin. Not documented.
 pub const MAX_OMNIBOX_TEXT: usize = 2_048;
 /// Longest theme id in `theme_apply`: the theme crate's longest id (`theme::ID_LEN`).

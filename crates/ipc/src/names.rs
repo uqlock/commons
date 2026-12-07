@@ -7,8 +7,9 @@
 //! random base64url [`Token`]s.
 
 use crate::limits::{
-    MAX_CAPABILITY_NAME, MAX_ICON_NAME, MAX_INSTANCE_KEY, MAX_KEY, MAX_LOCALE, MAX_PLACEMENT,
-    MAX_PLUGIN_ID, MAX_STORAGE_KEY_BYTES, MAX_TOKEN, MAX_WIDGET_ID, MIN_TOKEN,
+    MAX_CAPABILITY_NAME, MAX_ICON_NAME, MAX_ICON_PATH, MAX_ICON_PATH_SEGMENTS, MAX_INSTANCE_KEY,
+    MAX_KEY, MAX_LOCALE, MAX_PLACEMENT, MAX_PLUGIN_ID, MAX_STORAGE_KEY_BYTES, MAX_TOKEN,
+    MAX_WIDGET_ID, MIN_TOKEN,
 };
 use crate::text::syntax_string;
 
@@ -86,6 +87,48 @@ syntax_string!(
     |s| made_of(s, 1, MAX_ICON_NAME, name_char)
 );
 
+/// Whether `s` is the path of a PNG file a package can hold: 1 to 128 bytes of
+/// `[a-z0-9._-]` segments separated by `/`, at most 4 segments, no empty, `.` or `..`
+/// segment, and a last segment of a non-empty name and `.png` (the package's path
+/// rules, `package::path`).
+fn is_png_path(s: &str) -> bool {
+    if s.is_empty() || s.len() > MAX_ICON_PATH {
+        return false;
+    }
+    let segments: Vec<&str> = s.split('/').collect();
+    segments.len() <= MAX_ICON_PATH_SEGMENTS
+        && segments.iter().all(|segment| {
+            !segment.is_empty()
+                && *segment != "."
+                && *segment != ".."
+                && segment.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+                })
+        })
+        && segments
+            .last()
+            .and_then(|name| name.strip_suffix(".png"))
+            .is_some_and(|stem| !stem.is_empty())
+}
+
+syntax_string!(
+    /// The icon of an address-bar suggestion row: a name from the browser's icon set
+    /// ([`IconName`]'s form), or the path of a PNG file in the plugin's package, which
+    /// the browser decodes and re-encodes before drawing it (ADR 0075). The two forms
+    /// cannot be confused: an icon name has no `.`, and a path ends in `.png`.
+    RowIcon,
+    "an icon name (1 to 32 characters of a-z, 0-9, '_', '-') or the path of a .png file in the package",
+    |s| made_of(s, 1, MAX_ICON_NAME, name_char) || is_png_path(s)
+);
+
+impl RowIcon {
+    /// The package path when the icon is a file of the plugin's package; `None` for a
+    /// name from the browser's icon set.
+    pub fn package_path(&self) -> Option<&str> {
+        is_png_path(&self.0).then_some(self.0.as_str())
+    }
+}
+
 syntax_string!(
     /// A placement of the widget catalog (`sidebar.top`, `titlebar.trailing`): 1 to 32
     /// characters of `a-z`, `0-9`, `_`, `-` and `.`. Whether it names a placement that
@@ -153,6 +196,43 @@ syntax_string!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_icons_are_icon_names_or_png_paths_of_the_package() {
+        let name = RowIcon::new("calculator").unwrap();
+        assert_eq!(name.package_path(), None);
+        for path in ["icon.png", "icons/row-1.png", "a/b/c/d.png", "x.y.png"] {
+            let icon = RowIcon::new(path).unwrap();
+            assert_eq!(icon.package_path(), Some(path));
+        }
+        let longest = format!("{}.png", "a".repeat(MAX_ICON_PATH - 4));
+        assert!(RowIcon::new(longest.as_str()).is_ok());
+        for bad in [
+            String::new(),
+            "a".repeat(MAX_ICON_NAME + 1),
+            format!("{}.png", "a".repeat(MAX_ICON_PATH - 3)),
+            "Icon".into(),
+            ".png".into(),
+            "icons/.png".into(),
+            "../icon.png".into(),
+            "icons/../icon.png".into(),
+            "./icon.png".into(),
+            "/icon.png".into(),
+            "icons//icon.png".into(),
+            "a/b/c/d/e.png".into(),
+            "icon.PNG".into(),
+            "Icons/icon.png".into(),
+            "icon.svg".into(),
+            "icon.png/".into(),
+            "https://a.example/icon.png".into(),
+            "icons\\icon.png".into(),
+            "icon .png".into(),
+            "ic\u{202e}on.png".into(),
+            "plugin.json".into(),
+        ] {
+            assert!(RowIcon::new(bad.as_str()).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn keys_accept_their_alphabet_up_to_the_limit_only() {
