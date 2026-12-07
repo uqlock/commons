@@ -273,8 +273,16 @@ fn refuses_hostile_fields() {
             "not after generated",
         ),
         (
-            Box::new(|t| t["releases"][0]["version"] = json!("1.3.0-rc.1")),
-            "pre-release",
+            Box::new(|t| t["releases"][0]["version"] = json!("1.3.0-rc.01")),
+            "leading zero",
+        ),
+        (
+            Box::new(|t| t["releases"][0]["version"] = json!("1.3.0-rc_1")),
+            "pre-release with characters",
+        ),
+        (
+            Box::new(|t| t["releases"][1]["version"] = json!("1.3.1-rc.1")),
+            "not older than",
         ),
         (
             Box::new(|t| t["releases"][0]["version"] = json!("1.3")),
@@ -297,8 +305,12 @@ fn refuses_hostile_fields() {
             "newer than the release",
         ),
         (
-            Box::new(|t| t["releases"][0]["minimum"] = json!("1.0.0-rc")),
-            "pre-release",
+            Box::new(|t| t["releases"][0]["minimum"] = json!("1.3.0-rc..1")),
+            "empty pre-release identifier",
+        ),
+        (
+            Box::new(|t| t["releases"][0]["minimum"] = json!("1.3.1-rc.1")),
+            "newer than the release",
         ),
         (
             Box::new(|t| t["releases"][0]["date"] = json!("2026-02-30")),
@@ -522,6 +534,38 @@ fn every_kind_is_accepted_with_its_own_file_ending() {
     assert_eq!(Kind::of_file("browser.zip"), None);
     assert_eq!(Kind::of_file("browser.tar"), None);
     assert_eq!(Kind::of_file("browser.appimage"), None);
+}
+
+#[test]
+fn pre_releases_are_listed_in_semantic_versioning_order() {
+    let mut m = manifest();
+    m.releases = vec![
+        release("0.1.0", "0.1.0-alpha.2"),
+        release("0.1.0-beta", "0.0.1"),
+        release("0.1.0-alpha.10", "0.0.1"),
+        release("0.1.0-alpha.2", "0.0.1"),
+        release("0.1.0-alpha.1", "0.0.1"),
+    ];
+    assert_eq!(parse(&m.to_json()), Ok(m.clone()));
+    let newest = &m.releases[0];
+    for (running, expected) in [
+        ("0.1.0", Advice::UpToDate),
+        ("0.1.1-alpha.1", Advice::UpToDate),
+        ("0.1.0-beta", Advice::Newer(newest)),
+        ("0.1.0-alpha.2", Advice::Newer(newest)),
+        ("0.1.0-alpha.1", Advice::Required(newest)),
+        ("0.0.9", Advice::Required(newest)),
+    ] {
+        assert_eq!(m.advice(&version(running)), expected, "{running}");
+    }
+    // Listed out of order (alpha.2 before alpha.10), the manifest is refused.
+    m.releases.swap(2, 3);
+    assert!(
+        parse(&m.to_json())
+            .unwrap_err()
+            .to_string()
+            .contains("not older than")
+    );
 }
 
 #[test]

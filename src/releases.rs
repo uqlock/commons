@@ -7,8 +7,9 @@
 //! decides what the browser says, so its worst failure is a wrong notice, or none; it
 //! is still hostile input, parsed strictly before and after its signatures verify:
 //! unknown, duplicate, missing and `null` fields are refused, versions are
-//! `MAJOR.MINOR.PATCH` without a pre-release on the stable channel, releases are
-//! listed newest first without repeats, and every count is bounded.
+//! `MAJOR.MINOR.PATCH` with an optional pre-release (`0.1.0-alpha.1`, ordered as
+//! Semantic Versioning orders them) and no build metadata, releases are listed newest
+//! first without repeats, and every count is bounded.
 //!
 //! Two keys sign it. The root key, kept offline and compiled into the browser, signs
 //! only a [`Delegation`]: a statement that an online release key may sign manifests
@@ -447,17 +448,12 @@ pub fn check_date(date: &str) -> Result<(), String> {
     }
 }
 
-/// Parses a version a stable release may have: `MAJOR.MINOR.PATCH`, no pre-release.
-pub fn stable_version(text: &str) -> Result<Version, String> {
-    let version =
-        Version::parse(text).map_err(|why| format!("the version {} {why}", quote(text)))?;
-    if version.is_pre_release() {
-        return Err(format!(
-            "the version {} is a pre-release, which the stable channel does not list",
-            quote(text)
-        ));
-    }
-    Ok(version)
+/// Parses a release's version: `MAJOR.MINOR.PATCH` with an optional pre-release
+/// (`0.1.0-alpha.1`), which sorts before the release it precedes; no build metadata.
+/// The stable channel lists pre-releases too, so that the first releases, which are
+/// pre-releases, reach copies through it.
+pub fn release_version(text: &str) -> Result<Version, String> {
+    Version::parse(text).map_err(|why| format!("the version {} {why}", quote(text)))
 }
 
 fn has_null(value: &serde_json::Value) -> bool {
@@ -627,10 +623,10 @@ fn check(raw: raw::Manifest) -> Result<Manifest, ManifestError> {
 }
 
 fn check_release(raw: raw::Release) -> Result<Release, String> {
-    let version = stable_version(&raw.version)?;
+    let version = release_version(&raw.version)?;
     check_date(&raw.date)?;
     check_notes_url(&raw.notes)?;
-    let minimum = stable_version(&raw.minimum).map_err(|why| format!("minimum: {why}"))?;
+    let minimum = release_version(&raw.minimum).map_err(|why| format!("minimum: {why}"))?;
     if minimum > version {
         return Err(format!(
             "its minimum {minimum} is newer than the release {version}"
