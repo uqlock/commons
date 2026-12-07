@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/ipc", "crates/package", "crates/theme"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.lints.clippy]
+# Lints that enforce the project's error and `unsafe` rules. They are warnings, which the
+# `-D warnings` used locally and in CI turns into errors. Member crates opt in with
+# `[lints] workspace = true`.
+#
+# Production code returns errors instead of panicking. Tests may unwrap: clippy.toml
+# allows it inside `#[test]` functions and `#[cfg(test)]` modules. A documented
+# invariant that cannot fail states why with
+# `#[expect(clippy::expect_used, reason = "...")]`.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+# Every `unsafe` block states the invariants that make it sound in a `// SAFETY:` comment.
+undocumented_unsafe_blocks = "warn"
+# Debugging output must not reach a commit.
+dbg_macro = "warn"
+
+[workspace.dependencies]
+# The versions are those the browser (uqlock/browser) builds these crates with, so that
+# a consumer's lockfile can resolve one version of each.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# SHA-256 of `ipc` attachments.
+ring = "0.17.14"
+# TypeScript types for the plugin SDK and the browser's UI page, generated from the Rust
+# types by `cargo test` (and by consumers' tests through the `ts` features).
+ts-rs = "12.0.1"
+# Encrypted publisher key files (`package::keyfile`): RustCrypto's Argon2id password KDF
+# and XChaCha20-Poly1305 AEAD, and zeroing of secrets. The `zeroize` features wipe the
+# crates' internal key state.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1.9.2"
+# Ed25519 (RFC 8032) for plugin package signatures and key rotation statements
+# (`package`), BSD-3-Clause. Its `verify_strict` refuses small-order keys and points and
+# non-canonical scalars. Without the features that draw randomness: callers make keys
+# from their own CSPRNG.
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
+# SHA-256 of package entries and publisher key fingerprints (`package`); the SHA-2
+# implementation `ed25519-dalek` already uses for SHA-512.
+sha2 = { version = "0.11.3", default-features = false }
+# Unicode Normalization Form C: plain-text fields of manifests and themes must already be
+# in it.
+unicode-normalization = "0.1.26"
+
+[profile.dev.package.argon2]
+# Sealing and opening a key file runs Argon2id at production costs; unoptimized that
+# takes many seconds, which makes the key file tests unusably slow.
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.blake2]
+# Argon2's inner hash, see above.
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.curve25519-dalek]
+# Ed25519 signs and verifies packages, indexes and manifests in the tests; unoptimized,
+# one signature check takes milliseconds.
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
