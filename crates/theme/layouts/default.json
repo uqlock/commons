@@ -1,0 +1,106 @@
+{
+  "kind": "window",
+  "children": [
+    {
+      "kind": "top_bar",
+      "height": 40,
+      "children": [
+        { "kind": "nav_buttons" },
+        { "kind": "spacer" },
+        {
+          "kind": "when",
+          "test": { "bind": "/settings/address_bar", "op": "eq", "value": "top" },
+          "then": { "kind": "omnibox" }
+        },
+        { "kind": "spacer" }
+      ]
+    },
+    {
+      "kind": "row",
+      "children": [
+        {
+          "kind": "when",
+          "test": { "bind": "/settings/sidebar_side", "op": "eq", "value": "left" },
+          "then": {
+            "kind": "when",
+            "test": { "bind": "/settings/compact", "op": "eq", "value": true },
+            "then": {
+              "kind": "sidebar",
+              "width": 52,
+              "children": [
+                {
+                  "kind": "when",
+                  "test": { "bind": "/settings/address_bar", "op": "eq", "value": "sidebar" },
+                  "then": { "kind": "omnibox" }
+                },
+                { "kind": "tab_list" },
+                { "kind": "footer" },
+                { "kind": "workspaces" },
+                { "kind": "downloads" }
+              ]
+            },
+            "else": {
+              "kind": "sidebar",
+              "width": 272,
+              "children": [
+                {
+                  "kind": "when",
+                  "test": { "bind": "/settings/address_bar", "op": "eq", "value": "sidebar" },
+                  "then": { "kind": "omnibox" }
+                },
+                { "kind": "tab_list" },
+                { "kind": "footer" },
+                { "kind": "workspaces" },
+                { "kind": "downloads" }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "when",
+          "test": { "bind": "/settings/dock_side", "op": "eq", "value": "right" },
+          "then": { "kind": "row", "children": [{ "kind": "page" }, { "kind": "dock" }] },
+          "else": { "kind": "column", "children": [{ "kind": "page" }, { "kind": "dock" }] }
+        },
+        {
+          "kind": "when",
+          "test": { "bind": "/settings/sidebar_side", "op": "eq", "value": "right" },
+          "then": {
+            "kind": "when",
+            "test": { "bind": "/settings/compact", "op": "eq", "value": true },
+            "then": {
+              "kind": "sidebar",
+              "width": 52,
+              "children": [
+                {
+                  "kind": "when",
+                  "test": { "bind": "/settings/address_bar", "op": "eq", "value": "sidebar" },
+                  "then": { "kind": "omnibox" }
+                },
+                { "kind": "tab_list" },
+                { "kind": "footer" },
+                { "kind": "workspaces" },
+                { "kind": "downloads" }
+              ]
+            },
+            "else": {
+              "kind": "sidebar",
+              "width": 272,
+              "children": [
+                {
+                  "kind": "when",
+                  "test": { "bind": "/settings/address_bar", "op": "eq", "value": "sidebar" },
+                  "then": { "kind": "omnibox" }
+                },
+                { "kind": "tab_list" },
+                { "kind": "footer" },
+                { "kind": "workspaces" },
+                { "kind": "downloads" }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
