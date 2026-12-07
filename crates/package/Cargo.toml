@@ -24,3 +24,8 @@ sha2.workspace = true
 argon2.workspace = true
 chacha20poly1305.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+# A suggestion row's package icon (`ipc::names::RowIcon`) is checked without this
+# crate; a test holds it to exactly the PNG paths a package can hold.
+ipc = { path = "../ipc" }

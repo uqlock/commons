@@ -111,10 +111,16 @@ const SHIELD_LISTS: &str = "shield.lists";
 const PAGE_STYLES: &str = "page.styles";
 const PAGE_SCRIPTS: &str = "page.scripts";
 const PAGE_SCRIPTS_MAIN: &str = "page.scripts.main";
-/// The capability an address-bar keyword needs.
+/// The capability an address-bar keyword or prefix needs.
 const OMNIBOX_KEYWORD: &str = "omnibox.keyword";
+/// The capability that receives all typed address-bar input (ADR 0075). It needs a
+/// keyword or prefix as well, so the plugin is reachable without it.
+const OMNIBOX_SUGGEST: &str = "omnibox.suggest";
 /// Longest address-bar keyword.
 pub const MAX_KEYWORD: usize = 32;
+/// The characters an address-bar prefix may be (ADR 0075). Left out: characters that
+/// start addresses, paths or the browser's own modes (`/`, `.`, `:`, `?`, `@`).
+pub const OMNIBOX_PREFIXES: &[char] = &['!', '=', '>', '#', ';', '~'];
 /// Prefix of capabilities that allow HTTPS to one host.
 const NET_PREFIX: &str = "net:";
 /// The capability for hosts the user enters in the plugin's settings. It is in the
@@ -391,18 +397,23 @@ pub struct Contributions {
     /// Style sheets and scripts for the pages their match patterns name, in Chrome's
     /// `content_scripts` shape (ADR 0035).
     pub content_scripts: Vec<ContentScript>,
-    /// The address-bar keyword whose following text goes to the plugin, as Chrome's
-    /// `omnibox.keyword`.
+    /// The address-bar keyword or prefix whose following text goes to the plugin, as
+    /// Chrome's `omnibox.keyword`.
     pub omnibox: Option<OmniboxContribution>,
 }
 
-/// An address-bar keyword: typing it and a space puts the address bar in the plugin's
+/// An address-bar keyword or prefix: typing the keyword and a space, or input starting
+/// with the prefix, puts the address bar in the plugin's
 /// keyword mode (widgets, section 3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmniboxContribution {
     /// 1 to [`MAX_KEYWORD`] characters: lowercase ASCII letters and digits, and `-`
     /// between them; never a `.`, so that it cannot shadow a host name.
-    pub keyword: String,
+    pub keyword: Option<String>,
+    /// One of [`OMNIBOX_PREFIXES`]: input starting with it goes to the plugin without
+    /// it, and needs no space after it (ADR 0075). At least one of `keyword` and
+    /// `prefix` is set.
+    pub prefix: Option<char>,
 }
 
 /// Style sheets and scripts for the pages that match, as Chrome's `content_scripts`
@@ -670,7 +681,8 @@ mod raw {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Omnibox {
-        pub keyword: String,
+        pub keyword: Option<String>,
+        pub prefix: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -1118,6 +1130,13 @@ impl Checker<'_> {
                 ));
             }
         }
+        if listed(OMNIBOX_SUGGEST) && contributes.omnibox.is_none() {
+            return Err(ManifestError::new(
+                "contributes.omnibox",
+                "is missing: omnibox.suggest needs a keyword or prefix that reaches the \
+                 plugin without it",
+            ));
+        }
         let storage = self.storage(raw.storage.as_ref(), &required, &optional, &contributes)?;
         let release_url = match raw.update {
             Some(update) => {
@@ -1413,12 +1432,25 @@ impl Checker<'_> {
 
         let content_scripts = content_scripts(&raw.content_scripts)?;
         let omnibox = match &raw.omnibox {
-            Some(omnibox) => Some(OmniboxContribution {
-                keyword: at(
-                    "contributes.omnibox.keyword",
-                    check_keyword(&omnibox.keyword),
-                )?,
-            }),
+            Some(omnibox) => {
+                let keyword = match &omnibox.keyword {
+                    Some(keyword) => {
+                        Some(at("contributes.omnibox.keyword", check_keyword(keyword))?)
+                    }
+                    None => None,
+                };
+                let prefix = match &omnibox.prefix {
+                    Some(prefix) => Some(at("contributes.omnibox.prefix", check_prefix(prefix))?),
+                    None => None,
+                };
+                if keyword.is_none() && prefix.is_none() {
+                    return Err(ManifestError::new(
+                        "contributes.omnibox",
+                        "names neither a keyword nor a prefix",
+                    ));
+                }
+                Some(OmniboxContribution { keyword, prefix })
+            }
             None => None,
         };
 
@@ -1596,7 +1628,12 @@ impl Checker<'_> {
         };
         if mode == StorageMode::Local {
             let revealing = required.iter().chain(optional).find(|c| match c {
-                Capability::Named(name) => self.vocabulary.reveals_browsing_data(name),
+                // Live address-bar input is every search and typed address: refused
+                // here whatever the catalog in use says, so tools without the
+                // browser's catalog refuse it too.
+                Capability::Named(name) => {
+                    name == OMNIBOX_SUGGEST || self.vocabulary.reveals_browsing_data(name)
+                }
                 Capability::Net(_) => false,
             });
             if let Some(capability) = revealing {
@@ -1656,6 +1693,21 @@ fn scope(
 /// keywords, so that it never shadows a host name, a scheme or a path); capitals and
 /// other scripts are refused rather than folded, so that the keyword shown is the one
 /// typed.
+fn check_prefix(prefix: &str) -> Result<char, String> {
+    let mut chars = prefix.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if OMNIBOX_PREFIXES.contains(&c) => Ok(c),
+        _ => Err(format!(
+            "is not one of the characters {}",
+            OMNIBOX_PREFIXES
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 fn check_keyword(keyword: &str) -> Result<String, String> {
     if keyword.is_empty() || keyword.len() > MAX_KEYWORD {
         return Err(format!("is not 1 to {MAX_KEYWORD} characters"));

@@ -167,6 +167,49 @@ mod tests {
     }
 
     #[test]
+    fn suggestion_row_icons_take_exactly_the_png_paths_a_package_can_hold() {
+        // `ipc` checks a row's package icon without this crate; both must agree on every
+        // path, the accepted and the hostile ones above alike.
+        let longest = format!("{}.png", "a".repeat(MAX_PATH - 4));
+        let too_long = format!("{}.png", "a".repeat(MAX_PATH - 3));
+        for path in [
+            "icon.png",
+            "icons/book.png",
+            "a/b/c/d.png",
+            "..icon.png",
+            "a.png.png",
+            longest.as_str(),
+            too_long.as_str(),
+            "",
+            "/icon.png",
+            "./icon.png",
+            "../icon.png",
+            "a/../icon.png",
+            "a//icon.png",
+            "a/./icon.png",
+            "a\\icon.png",
+            "Icon.png",
+            "icon.PNG",
+            "ic\u{0}on.png",
+            "ic on.png",
+            "icon.png\n",
+            "a/b/c/d/icon.png",
+            ".png",
+            "a/.png",
+            "icon.png/",
+            "C:/icon.png",
+            "%2e%2e/icon.png",
+            "icon.json",
+        ] {
+            let package = PackagePath::parse(path, FileKind::Png).is_ok();
+            let icon = ipc::names::RowIcon::new(path)
+                .ok()
+                .and_then(|icon| icon.package_path().map(str::to_owned));
+            assert_eq!(icon.is_some(), package, "{path:?}");
+        }
+    }
+
+    #[test]
     fn refuses_the_paths_the_container_reserves() {
         for path in RESERVED {
             assert!(PackagePath::parse(path, FileKind::Json).is_err(), "{path}");

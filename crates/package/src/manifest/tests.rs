@@ -17,6 +17,7 @@ const CAPABILITIES: &[&str] = &[
     "workspaces.write",
     "net:user",
     "omnibox.keyword",
+    "omnibox.suggest",
     "shield.lists",
     "page.rules",
     "page.styles",
@@ -35,6 +36,7 @@ const CAPABILITIES: &[&str] = &[
 /// High, Critical and Sensitive grades, and the address-bar keyword (typed queries).
 const REVEALING: &[&str] = &[
     "omnibox.keyword",
+    "omnibox.suggest",
     "tabs.origins",
     "tabs.urls",
     "history.read",
@@ -1032,6 +1034,18 @@ fn with_needs(manifest: Value, name: &str) -> Value {
         "omnibox.keyword" => {
             manifest["logic"] = json!({ "module": "l.wasm" });
             manifest["contributes"] = json!({ "omnibox": { "keyword": "wiki" } });
+        }
+        "omnibox.suggest" => {
+            manifest["logic"] = json!({ "module": "l.wasm" });
+            manifest["contributes"] = json!({ "omnibox": { "prefix": "=" } });
+            let optional = &mut manifest["capabilities"]["optional"];
+            if optional.is_null() {
+                *optional = json!([]);
+            }
+            optional
+                .as_array_mut()
+                .expect("optional capabilities are a list")
+                .push(json!("omnibox.keyword"));
         }
         "shield.lists" => {
             manifest["logic"] = json!({ "module": "l.wasm" });
@@ -2538,4 +2552,170 @@ fn the_logic_module_is_one_wasm_or_one_js_file() {
             .contains("neither a .wasm nor a .js module"),
         "{error}"
     );
+}
+
+// ------------------------------------------------------------------ address-bar prefixes
+
+/// A plugin with logic and `omnibox.keyword` whose `contributes.omnibox` is `omnibox`.
+fn omnibox_plugin(omnibox: Value) -> Value {
+    let manifest = with(&minimal(), "/logic", json!({ "module": "l.wasm" }));
+    let manifest = with(
+        &manifest,
+        "/capabilities",
+        json!({ "required": ["omnibox.keyword"] }),
+    );
+    with(&manifest, "/contributes", json!({ "omnibox": omnibox }))
+}
+
+#[test]
+fn an_omnibox_prefix_is_one_of_six_characters() {
+    for (prefix, expected) in [
+        ("!", '!'),
+        ("=", '='),
+        (">", '>'),
+        ("#", '#'),
+        (";", ';'),
+        ("~", '~'),
+    ] {
+        let manifest = check(&omnibox_plugin(json!({ "prefix": prefix }))).unwrap();
+        let omnibox = manifest.contributes.omnibox.unwrap();
+        assert_eq!(omnibox.prefix, Some(expected));
+        assert_eq!(omnibox.keyword, None);
+    }
+    for bad in [
+        "",
+        "!!",
+        "! ",
+        " !",
+        "/",
+        ".",
+        ":",
+        "?",
+        "@",
+        "a",
+        "1",
+        "-",
+        "\u{FF01}",
+        "\u{01C3}",
+        "=\u{0}",
+        "\u{200B}!",
+        "!\u{FE0F}",
+    ] {
+        refused_at(
+            check(&omnibox_plugin(json!({ "prefix": bad }))),
+            "contributes.omnibox.prefix",
+        );
+    }
+    refused_at(check(&omnibox_plugin(json!({ "prefix": 33 }))), "");
+}
+
+#[test]
+fn an_omnibox_contribution_names_a_keyword_a_prefix_or_both() {
+    let both = check(&omnibox_plugin(json!({ "keyword": "calc", "prefix": "=" }))).unwrap();
+    let omnibox = both.contributes.omnibox.unwrap();
+    assert_eq!(omnibox.keyword.as_deref(), Some("calc"));
+    assert_eq!(omnibox.prefix, Some('='));
+    let keyword = check(&omnibox_plugin(json!({ "keyword": "calc" }))).unwrap();
+    assert_eq!(keyword.contributes.omnibox.unwrap().prefix, None);
+    refused_at(check(&omnibox_plugin(json!({}))), "contributes.omnibox");
+    refused_at(
+        check(&omnibox_plugin(json!({ "keyword": null, "prefix": null }))),
+        "contributes.omnibox",
+    );
+    refused_at(
+        check(&omnibox_plugin(json!({ "prefix": "=", "match": "math" }))),
+        "",
+    );
+}
+
+#[test]
+fn a_prefix_still_needs_omnibox_keyword() {
+    let manifest = with(
+        &omnibox_plugin(json!({ "prefix": "!" })),
+        "/capabilities",
+        json!({ "required": ["notify"] }),
+    );
+    refused_at(check(&manifest), "contributes.omnibox");
+}
+
+#[test]
+fn omnibox_suggest_needs_a_keyword_or_prefix_as_well() {
+    for capabilities in [
+        json!({ "required": ["omnibox.keyword", "omnibox.suggest"] }),
+        json!({ "required": ["omnibox.keyword"], "optional": ["omnibox.suggest"] }),
+        json!({ "optional": ["omnibox.keyword", "omnibox.suggest"] }),
+    ] {
+        let manifest = with(
+            &omnibox_plugin(json!({ "prefix": "=" })),
+            "/capabilities",
+            capabilities.clone(),
+        );
+        assert!(check(&manifest).is_ok(), "{capabilities}");
+        refused_at(
+            check(&without(&manifest, "/contributes")),
+            "contributes.omnibox",
+        );
+    }
+    // Live input alone, without omnibox.keyword for the prefix, is refused.
+    let alone = with(
+        &omnibox_plugin(json!({ "prefix": "=" })),
+        "/capabilities",
+        json!({ "optional": ["omnibox.suggest"] }),
+    );
+    refused_at(check(&alone), "contributes.omnibox");
+}
+
+/// A catalog that knows every name and calls none of them revealing, as a tool without
+/// the browser's catalog does.
+struct Permissive;
+
+impl Vocabulary for Permissive {
+    fn is_capability(&self, _: &str) -> bool {
+        true
+    }
+    fn reveals_browsing_data(&self, _: &str) -> bool {
+        false
+    }
+    fn is_event_kind(&self, _: &str) -> bool {
+        true
+    }
+    fn is_menu_context(&self, _: &str) -> bool {
+        true
+    }
+    fn check_when(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn check_hotkey(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn is_piece(&self, _: &str) -> bool {
+        true
+    }
+}
+
+#[test]
+fn live_omnibox_input_is_refused_with_the_local_store_whatever_the_catalog_says() {
+    for capabilities in [
+        json!({ "required": ["omnibox.keyword", "omnibox.suggest"] }),
+        json!({ "required": ["omnibox.keyword"], "optional": ["omnibox.suggest"] }),
+    ] {
+        let manifest = with(
+            &omnibox_plugin(json!({ "prefix": "=" })),
+            "/capabilities",
+            capabilities.clone(),
+        );
+        let local = with(&manifest, "/storage", json!({ "mode": "local" }));
+        let bytes = serde_json::to_vec(&local).unwrap();
+        refused_at(parse(&bytes, &Permissive), "storage.mode");
+        refused_at(check(&local), "storage.mode");
+        let sealed = with(&manifest, "/storage", json!({ "mode": "sealed" }));
+        assert!(parse(&serde_json::to_vec(&sealed).unwrap(), &Permissive).is_ok());
+    }
+    // A keyword alone may keep a local store.
+    let keyword = with(
+        &omnibox_plugin(json!({ "prefix": "=" })),
+        "/storage",
+        json!({ "mode": "local" }),
+    );
+    assert!(parse(&serde_json::to_vec(&keyword).unwrap(), &Permissive).is_ok());
 }

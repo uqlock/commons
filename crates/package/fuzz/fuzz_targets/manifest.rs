@@ -15,11 +15,12 @@ impl Vocabulary for Catalog {
         matches!(
             name,
             "notify" | "tabs.read" | "tabs.urls" | "net:user" | "automation" | "omnibox.keyword"
+                | "omnibox.suggest"
         )
     }
 
     fn reveals_browsing_data(&self, capability: &str) -> bool {
-        matches!(capability, "tabs.urls" | "automation" | "omnibox.keyword")
+        matches!(capability, "tabs.urls" | "automation" | "omnibox.keyword" | "omnibox.suggest")
     }
 
     fn is_event_kind(&self, kind: &str) -> bool {
