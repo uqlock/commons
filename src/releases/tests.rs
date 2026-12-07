@@ -37,13 +37,13 @@ fn release(v: &str, minimum: &str) -> Release {
         artifacts: vec![
             Artifact {
                 kind: Kind::Tarball,
-                file: format!("northlight-browser-{v}-x86_64.tar.zst"),
+                file: format!("nyzuri-browser-{v}-x86_64.tar.zst"),
                 size: 123_456_789,
                 sha256: [1; 32],
             },
             Artifact {
                 kind: Kind::Deb,
-                file: format!("northlight-browser_{v}_amd64.deb"),
+                file: format!("nyzuri-browser_{v}_amd64.deb"),
                 size: 98_765_432,
                 sha256: [2; 32],
             },

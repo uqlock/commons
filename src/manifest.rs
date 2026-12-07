@@ -14,7 +14,7 @@
 //! and a manifest that this browser cannot fully check is refused.
 
 use crate::host::{check_host, check_https_url};
-use crate::names::PRODUCT_ID_LABEL;
+use crate::names::PRODUCT_ID_LABELS;
 use crate::path::{FileKind, PackagePath};
 use crate::pattern::MatchPattern;
 use crate::text::{check_plain, escape, quote};
@@ -911,7 +911,9 @@ pub fn check_id(id: &str) -> Result<(), String> {
         }
     }
     if id.starts_with(FIRST_PARTY_ID_PREFIX)
-        || labels.iter().any(|l| l.starts_with(PRODUCT_ID_LABEL))
+        || labels
+            .iter()
+            .any(|l| PRODUCT_ID_LABELS.iter().any(|p| l.starts_with(p)))
     {
         return Err("is reserved for the browser's own plugins".to_string());
     }

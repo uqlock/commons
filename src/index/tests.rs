@@ -532,21 +532,21 @@ fn refuses_an_older_serial_and_a_reused_one_with_other_contents() {
 #[test]
 fn turns_a_github_repository_page_into_its_raw_file_url() {
     for input in [
-        "https://github.com/northlighthq/plugins",
-        "https://github.com/northlighthq/plugins/",
-        "https://github.com/northlighthq/plugins.git",
-        "  https://GitHub.com/northlighthq/plugins  ",
-        "HTTPS://github.com/northlighthq/plugins",
+        "https://github.com/uqlock/plugins",
+        "https://github.com/uqlock/plugins/",
+        "https://github.com/uqlock/plugins.git",
+        "  https://GitHub.com/uqlock/plugins  ",
+        "HTTPS://github.com/uqlock/plugins",
     ] {
         assert_eq!(
             base_url(input).unwrap(),
-            "https://raw.githubusercontent.com/northlighthq/plugins/HEAD/",
+            "https://raw.githubusercontent.com/uqlock/plugins/HEAD/",
             "{input}"
         );
     }
     for input in [
-        "https://github.com/northlighthq",
-        "https://github.com/northlighthq/plugins/tree/main",
+        "https://github.com/uqlock",
+        "https://github.com/uqlock/plugins/tree/main",
         "https://github.com/",
     ] {
         assert!(base_url(input).is_err(), "{input}");

@@ -771,16 +771,20 @@ fn id_length_at_and_past_its_bounds() {
 
 #[test]
 fn ids_reserved_for_the_browser_are_refused() {
-    let product = crate::names::PRODUCT_ID_LABEL;
-    for id in [
+    let mut ids = vec![
         "browser.shield".to_string(),
         "browser.x".to_string(),
         "browserx.example".to_string(),
-        format!("org.{product}.notes"),
-        format!("{product}.tools"),
-        format!("io.{product}hq.x"),
-        format!("com.example.{product}-helper"),
-    ] {
+    ];
+    for product in crate::names::PRODUCT_ID_LABELS {
+        ids.extend([
+            format!("org.{product}.notes"),
+            format!("{product}.tools"),
+            format!("io.{product}hq.x"),
+            format!("com.example.{product}-helper"),
+        ]);
+    }
+    for id in ids {
         let error = refused_at(check(&with(&minimal(), "/id", json!(id))), "id");
         assert!(error.to_string().contains("reserved"), "{error}");
     }
