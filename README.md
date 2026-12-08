@@ -19,7 +19,7 @@ or `docs/adr/0039-*`) are in the browser's repository.
 
 ## Status
 
-Version 0.2.0 (see [CHANGELOG.md](CHANGELOG.md)); the crates are not published on
+Version 0.3.0 (see [CHANGELOG.md](CHANGELOG.md)); the crates are not published on
 crates.io.
 
 ## Use
@@ -28,9 +28,9 @@ Depend on a tag through Git:
 
 ```toml
 [dependencies]
-package = { git = "https://github.com/uqlock/commons", tag = "v0.2.0" }
-ipc = { git = "https://github.com/uqlock/commons", tag = "v0.2.0" }
-theme = { git = "https://github.com/uqlock/commons", tag = "v0.2.0" }
+package = { git = "https://github.com/uqlock/commons", tag = "v0.3.0" }
+ipc = { git = "https://github.com/uqlock/commons", tag = "v0.3.0" }
+theme = { git = "https://github.com/uqlock/commons", tag = "v0.3.0" }
 ```
 
 Features:

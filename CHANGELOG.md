@@ -17,6 +17,19 @@ what the browser accepts, so its consumers move to a new tag together.
   screenshot is landscape up to 21:9, at most 2 MiB. The index format does not change,
   so readers of index formats 1 and 2 are unaffected.
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- `package::media`: a marketplace's covers and screenshots, in `media.json` beside the
+  index and signed with the marketplace's key under their own domain
+  (`plugin marketplace media v1\0`). Each entry names a package by id, version and
+  SHA-256, and pins every image by type, width, height, size and SHA-256. Images are
+  PNG, JPEG or WebP, checked from their bytes (no SVG, no animation); a cover is 16:9,
+  960 to 3840 pixels wide and at most 1 MiB, and up to six screenshots of at most
+  2 MiB each carry a plain-text caption. The index formats are unchanged: a reader that
+  does not know `media.json` never fetches it.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

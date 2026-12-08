@@ -1,6 +1,6 @@
 [package]
 name = "ipc"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 publish.workspace = true
 # The plugin SDK builds on these types, and plugin authors compile the SDK into their
