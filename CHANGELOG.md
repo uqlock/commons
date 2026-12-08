@@ -3,6 +3,20 @@
 The formats and types of `package`, `ipc` and `theme`, by tag. A change here changes
 what the browser accepts, so its consumers move to a new tag together.
 
+## [Unreleased]
+
+### Added
+
+- `package`: marketplace media (`media`): `media.json` beside a marketplace's index,
+  signed by the marketplace's key under its own domain, with each listed package's
+  cover image and up to six captioned screenshots. Each entry names the package's id,
+  version and SHA-256; images are files beside the package (in the tree, or assets of
+  the same GitHub release) at derived addresses, pinned by type, dimensions, size and
+  SHA-256. Only PNG, JPEG and WebP are accepted, read from their own headers, without
+  animation; a cover is exactly 16:9, 960 to 3840 pixels wide, at most 1 MiB; a
+  screenshot is landscape up to 21:9, at most 2 MiB. The index format does not change,
+  so readers of index formats 1 and 2 are unaffected.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

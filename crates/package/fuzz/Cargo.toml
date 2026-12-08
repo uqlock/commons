@@ -49,3 +49,10 @@ path = "fuzz_targets/index.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "media"
+path = "fuzz_targets/media.rs"
+test = false
+doc = false
+bench = false

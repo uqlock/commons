@@ -19,6 +19,7 @@ pub mod installation;
 pub mod key;
 pub mod keyfile;
 pub mod manifest;
+pub mod media;
 pub mod names;
 pub mod path;
 pub mod pattern;

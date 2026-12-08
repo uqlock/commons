@@ -44,7 +44,7 @@ The design documents cited as `docs/...` live in uqlock/browser.
 cargo fmt --all -- --check                    # formatting
 cargo clippy --all-targets -- -D warnings     # lints, warnings are errors
 cargo test                                    # all tests; regenerates crates/ipc/bindings
-cd crates/package/fuzz && cargo +nightly fuzz run manifest   # fuzzing (also container, rotation, index)
+cd crates/package/fuzz && cargo +nightly fuzz run manifest   # fuzzing (also container, rotation, index, media)
 ```
 
 `cargo test` rewrites `crates/ipc/bindings/`; commit the result when a type changes (CI

@@ -122,7 +122,7 @@ impl fmt::Display for IndexError {
 
 impl std::error::Error for IndexError {}
 
-fn error(why: impl Into<String>) -> IndexError {
+pub(crate) fn error(why: impl Into<String>) -> IndexError {
     IndexError(why.into())
 }
 
